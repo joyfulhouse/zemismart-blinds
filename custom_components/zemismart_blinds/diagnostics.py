@@ -46,6 +46,7 @@ _COVER_ATTRIBUTES = (
     "unmodelled_channels",
     "role",
     "position_confidence",
+    "position_feedback",
     "position_suspect",
     "last_bridge",
     "last_command_tx",
@@ -122,11 +123,14 @@ async def async_get_config_entry_diagnostics[RuntimeT](
         cover.update(
             {name: attributes.get(name) for name in _COVER_ATTRIBUTES if name in attributes}
         )
-        cover["last_command_summary"] = hub.tx_summaries.diagnostics(
+        command = (
             attributes.get("last_command_bridge"),
             attributes.get("last_command_boot"),
             attributes.get("last_command_id"),
         )
+        cover["last_command_summary"] = hub.tx_summaries.diagnostics(*command)
+        cover["last_command_peer_observation"] = hub.peer_observations.diagnostics(*command)
+        cover["last_command_coprocessor_completion"] = "unknown"
         covers.append(cover)
 
     return {

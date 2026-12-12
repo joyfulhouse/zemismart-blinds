@@ -153,6 +153,11 @@ class BridgeRegistry:
             )
         )
 
+    def matches_boot(self, bridge_id: str, boot: int) -> bool:
+        """Check retained session identity without requiring a routing decision."""
+        bridge = self._bridges.get(bridge_id)
+        return bridge is not None and bridge.boot == boot
+
     def summary_boot(self, bridge_id: str) -> int | None:
         """Return the boot advertising the exact supported UART summary contract."""
         bridge = self._bridges.get(bridge_id)

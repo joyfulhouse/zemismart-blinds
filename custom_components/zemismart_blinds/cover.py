@@ -314,6 +314,7 @@ def _number(value: object) -> float | None:
 def _command_evidence(handoff: tuple[str, str, int | None] | None) -> dict[str, str | int | None]:
     """Describe a first UART handoff, independently of travel and peer reception."""
     return {
+        "position_feedback": "none",
         "last_command_tx": "handoff_only" if handoff else "unknown",
         "last_command_bridge": handoff[0] if handoff else None,
         _ATTR_LAST_COMMAND_ID: handoff[1] if handoff else None,
@@ -1142,7 +1143,11 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
     def _record_ack(self, ack: CommandAck) -> None:
         """Record the correlated handoff used by this model, not motor receipt."""
         self._last_bridge = ack.bridge.bridge_id
-        self._last_handoff = (ack.bridge.bridge_id, ack.command_id, ack.published_boot)
+        self._last_handoff = (
+            (ack.bridge.bridge_id, ack.command_id, ack.published_boot)
+            if ack.handoff_correlated
+            else None
+        )
         self._degraded = ack.bridge.area_id != self._config.area_id
 
     def _start_motion(
