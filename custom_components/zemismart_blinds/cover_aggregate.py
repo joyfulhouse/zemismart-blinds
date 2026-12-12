@@ -29,6 +29,7 @@ from .cover import (
     CONFIDENCE_SUSPECT,
     CONFIDENCE_UNKNOWN,
     ZemismartCover,
+    _command_evidence,
     _failure_translation_key,
     _MotionStart,
     _rf_reachable,
@@ -330,6 +331,11 @@ class ZemismartAggregateCover(_ZemismartCoverEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose topology metadata for diagnostics and restore discrimination."""
+        unmodelled = self._unmodelled_channels()
+        handoffs = {member._last_handoff for member in self._members()}
+        shared_handoff = None
+        if not unmodelled and self._members_cover_every_modelled_channel() and len(handoffs) == 1:
+            shared_handoff = handoffs.pop()
         return {
             "channels": list(self._config.channels),
             # Always present, empty when there are none: the derived state of a
@@ -337,7 +343,8 @@ class ZemismartAggregateCover(_ZemismartCoverEntity):
             # `channels` lists, and that gap should be readable rather than
             # inferable. A stable key means a template never has to guess
             # whether an absent attribute means "none" or "old version".
-            "unmodelled_channels": list(self._unmodelled_channels()),
+            "unmodelled_channels": list(unmodelled),
+            **_command_evidence(shared_handoff),
             "remote": self._config.remote_key,
             "role": self._config.role.value,
             _ATTR_MOTION_SOURCE: self.motion_source,

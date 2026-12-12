@@ -146,8 +146,8 @@ counts seconds against your configured travel time.
 
 What that means day to day:
 
-- A **full open or close** is self-correcting. The motor stops at its own limit, so the estimate
-  re-anchors at 100 or 0.
+- A **full open or close** can correct drift if the motor receives the command and reaches its
+  limit. The estimate re-anchors at 100 or 0 when the timer finishes, even if the motor never moved.
 - A **partial position** drifts a little over time. Send a full open or close to true it up.
 - A brand-new blind reads `unknown` until you move it fully one way.
 
@@ -161,7 +161,7 @@ much the current estimate is worth. The ranking, weakest first:
 | `unknown` | No position at all. Read from the entity state, never stored. |
 | `suspect` | The estimate rests on evidence nobody could corroborate: a full travel cut short by an unconfirmed physical STOP (frozen where the estimate says, or resting at the endpoint — opposite ground truths), or a travel whose completion was inferred purely from wall time elapsed while Home Assistant was down. Survives a restart. |
 | `assumed` | The normal state: modelled from travel time since the last anchor. |
-| `anchored` | The strongest claim available: a full travel was transmitted, its timer ran to completion, and no contradicting RF press was heard while it ran. |
+| `anchored` | A modelled travel reached an endpoint on its timer, with no contradicting press heard while it ran. |
 
 **`anchored` is not motor confirmation.** Nothing comes back over the radio — the motor never
 reports that it received the frame, ran for the calibrated duration, or reached its limit switch.
@@ -190,16 +190,19 @@ publishes an `unmodelled_channels` attribute listing them, empty when there are 
 `zemismart_blinds.reanchor` drives a cover to a hard endpoint on purpose, which is how you get
 back to `anchored` from `suspect` or `unknown`.
 
-<details>
-<summary><b>Why a blind can be "wrong" in Home Assistant</b></summary>
+### What the bridge reported: `last_command_tx`
 
-The radio protocol is one-way. The integration knows a command *left the bridge*, never that a
-motor *received* it. So a command that never arrives looks exactly like one that worked, and the
-cover will report the position it expected — no error, no log entry.
+`handoff_only` means the bridge reported handing the first frame to its radio coprocessor
+(`started`). It does **not** establish RF emission, repeat counts, motor receipt or movement.
+Even hearing the frame on another bridge cannot establish what a motor did. Use an independent
+sensor when an automation needs to know whether the blind actually closed.
 
-If a blind genuinely matters to an automation, verify by eye or trigger on something else.
-
-</details>
+`last_command_bridge` and `last_command_id` identify the command (including STOP) used by the
+model. This evidence outlasts the travel timer, not a reload. A heard press or model invalidation
+clears it to `unknown` with null identifiers. A group shows `handoff_only` only when every channel
+has a live model and all members share the same handoff. Separate commands, even if they all
+headed in the same direction, do not establish a single group handoff. `unknown` is not evidence
+of failure. These attributes are diagnostic only: they never trigger retries or change routing.
 
 ## Reacting to a remote press
 
@@ -341,7 +344,7 @@ offline (the cover then reports `degraded_bridge: true`).
 <summary><b>How simultaneous commands are scheduled</b></summary>
 
 With two or more bridges online, **air arbitration** keeps them from transmitting over each other
-on the shared 433 MHz channel. It anchors on each command's actual RF start, reserves known future
+on the shared 433 MHz channel. It uses each reported first handoff, reserves known future
 fail-safe stop windows, and delays only normal work — an explicit STOP is never held. Arbitration
 switches off below two online bridges, and every failure path publishes rather than blocks (a hard
 130 s ceiling guarantees it).

@@ -418,7 +418,7 @@ class _Contributor:
 
 @dataclass(frozen=True, slots=True)
 class CommandAck:
-    """Correlated bridge admission and actual first RF dispatch."""
+    """Correlated bridge admission and reported first UART handoff."""
 
     bridge: BridgeInfo
     command_id: str
@@ -2443,7 +2443,7 @@ class ZemismartHub:
                 self._ledger.retire(command_id)
                 self._state_sync.resume_holds(command_id)
         _LOGGER.debug(
-            "Command %s %s by bridge %s; RF started",
+            "Command %s %s by bridge %s; first UART handoff reported",
             command_id,
             status.status,
             bridge.bridge_id,

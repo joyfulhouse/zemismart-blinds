@@ -60,6 +60,9 @@ async def test_diagnostics_reports_entry_bridges_covers_and_hub(
             "position_confidence": "assumed",
             "position_suspect": False,
             "last_bridge": "bridge-a",
+            "last_command_tx": "handoff_only",
+            "last_command_id": "close-1",
+            "last_command_bridge": "bridge-a",
             "motion_direction": 0,
             "unverified_anchor_bridge": None,
         },
@@ -90,6 +93,9 @@ async def test_diagnostics_reports_entry_bridges_covers_and_hub(
         assert cover["current_position"] == 80
         assert cover["position_confidence"] == "assumed"
         assert cover["last_bridge"] == "bridge-a"
+        assert cover["last_command_tx"] == "handoff_only"
+        assert cover["last_command_id"] == "close-1"
+        assert cover["last_command_bridge"] == "bridge-a"
         hub_section = result["hub"]
         assert isinstance(hub_section, dict)
         assert hub_section["has_pending_disarms"] is False

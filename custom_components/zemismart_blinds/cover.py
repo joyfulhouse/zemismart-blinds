@@ -84,6 +84,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _ATTR_DEGRADED = "degraded_bridge"
 _ATTR_LAST_BRIDGE = "last_bridge"
+_ATTR_LAST_COMMAND_ID = "last_command_id"
 _ATTR_MOTION_ABSOLUTE_ANCHOR = "motion_absolute_anchor"
 _ATTR_MOTION_BRIDGE = "motion_bridge"
 _ATTR_MOTION_COMMAND_ID = "motion_command_id"
@@ -107,7 +108,7 @@ _ATTR_POSITION_SUSPECT = "position_suspect"
 # (no position) rather than stored, so it is intentionally not a stored value.
 # `anchored` is deliberately NOT called `verified` (#31): nothing in a one-way
 # protocol confirms the motor, so the word must not promise more than "a full
-# travel was transmitted, a timer ran to completion, and no contradicting RF
+# travel was modelled, a timer ran to completion, and no contradicting RF
 # press was heard".
 CONFIDENCE_ANCHORED: Final = "anchored"
 CONFIDENCE_ASSUMED: Final = "assumed"
@@ -130,6 +131,7 @@ _PROGRESS_WRITE_INTERVAL_SECONDS: Final = 1.0
 # trio and position_suspect still survive a restart with these listed here.
 _UNRECORDED_ATTRIBUTES: Final = frozenset(
     {
+        _ATTR_LAST_COMMAND_ID,
         _ATTR_MOTION_STARTED,
         _ATTR_MOTION_DEADLINE,
         _ATTR_MOTION_START_POSITION,
@@ -309,6 +311,15 @@ def _number(value: object) -> float | None:
     return float(value)
 
 
+def _command_evidence(handoff: tuple[str, str] | None) -> dict[str, str | None]:
+    """Describe a first UART handoff, independently of travel and peer reception."""
+    return {
+        "last_command_tx": "handoff_only" if handoff else "unknown",
+        "last_command_bridge": handoff[0] if handoff else None,
+        _ATTR_LAST_COMMAND_ID: handoff[1] if handoff else None,
+    }
+
+
 class _ZemismartCoverEntity(CoverEntity):
     """The wiring both cover entities on a remote's device share.
 
@@ -468,6 +479,7 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
         self._motion_token: object | None = None
         self._motion_task: asyncio.Task[None] | None = None
         self._last_bridge: str | None = None
+        self._last_handoff: tuple[str, str] | None = None
         self._degraded = False
         self._intent_generation = 0
         self._restore_epoch = 0
@@ -517,8 +529,8 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
 
         The ranking is `unknown < suspect < assumed < anchored`. `anchored` is
         the strongest thing this integration can honestly say and it is NOT
-        motor confirmation: it means a full travel was transmitted, a local
-        timer ran to completion, and no contradicting RF press was heard.
+        motor confirmation: a local timer reached a modelled endpoint and
+        no contradicting RF press was heard.
 
         `unknown` is deliberately derived from the entity state (no position)
         rather than tracked separately, so it is never a stored value. `suspect`
@@ -545,6 +557,7 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
             "remote": self._config.remote_key,
             "role": self._config.role.value,
             _ATTR_LAST_BRIDGE: self._last_bridge,
+            **_command_evidence(self._last_handoff),
             _ATTR_DEGRADED: self._degraded,
             _ATTR_MOTION_DIRECTION: self._direction,
             _ATTR_MOTION_SOURCE: self.motion_source,
@@ -875,6 +888,7 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
         channels = frozenset(self._config.channels)
         if channels.isdisjoint(event.chans):
             return
+        self._last_handoff = None
         self._intent_generation += 1
         if not channels <= event.chans:
             self._mark_unknown()
@@ -927,56 +941,15 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
         self._unverified_anchor_offline = False
 
     def _anchor_if_at_limit(self, *, observed: bool = True) -> None:
-        """Re-anchor a motion that actually ENDED against a hard limit.
+        """Anchor a completed model at its own endpoint, not the group's target.
 
-        Both endpoints are physical stops: a cover that ran a travel out to 0
-        or 100 is held there by the motor's own limit switch, so the estimate
-        is corroborated by the hardware no matter what the command asked for.
-        Any questioned anchor is settled by arriving there.
-
-        Deliberately keyed on the OUTCOME rather than the commanded target.
-        A group member whose own travel clamps to its limit reaches that hard
-        stop even when the group was aimed somewhere in between, and it was
-        previously left questioned because ``absolute_anchor`` records the
-        group's intent (see ``_start_member_motion``).
-
-        That shape is currently UNREACHABLE: the only production caller passes
-        a ``group_target`` of 0 or 100, so ``absolute_anchor`` is already true
-        whenever a member lands on a limit, and the previous intent-based gate
-        covered every live case. This keeps the guarantee keyed on the physical
-        fact rather than on that caller's argument staying an endpoint.
-
-        Equally deliberately NOT applied to a position that merely reads 0 or
-        100 without a travel behind it -- a restored estimate from a
-        questioned origin would then launder itself into an anchored one, which
-        is exactly what _mark_unknown exists to prevent.
-
-        What this earns is `anchored`, never `verified` (#31): the motor
-        confirms nothing back over a one-way protocol, so the claim is about
-        the travel and the limit switch it ended against, not about evidence
-        from the hardware.
+        Observed means the timer ran with HA listening, not that the motor
+        reached its limit switch. A missed command or STOP is still possible.
+        A restored endpoint alone or completion during downtime cannot anchor.
         """
         if self._position in (0.0, 100.0) and observed:
             self._clear_unverified_anchor()
-            # A completed hard-limit travel is newer physical evidence than
-            # any unconsumed group-failure marker for this leaf. Own that
-            # marker generation until the anchored state write lands.
             self._consume_position_invalidation()
-            # A completed travel to a hard limit is the ONLY thing that
-            # earns `anchored`, and it also settles any suspect doubt:
-            # whatever a heard STOP left ambiguous, the blind has now
-            # physically reached and rests against its limit switch.
-            #
-            # OBSERVED means RX was live for the whole travel, so a real
-            # STOP press would have been heard and turned into suspect or
-            # an interruption. A completion that happened during HA's own
-            # downtime carries no such witness -- any press in that gap,
-            # real or phantom, was invisible -- so it keeps the position
-            # but earns no anchored and settles no doubt. (Residual even
-            # when observed: a listener is deaf ~one slot after each
-            # capture, so a press CAN be missed. That risk is identical
-            # for commanded and heard travels, which is why both earn
-            # anchored rather than only our own.)
             self._position_anchored = True
             self._suspect = False
 
@@ -1110,6 +1083,7 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
 
     def _mark_unknown(self) -> None:
         """Discard ambiguous motion after a lifecycle timeout or recovery gap."""
+        self._last_handoff = None
         self._cancel_motion_task()
         self._position = None
         self._clear_motion()
@@ -1165,8 +1139,9 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
         self.async_write_ha_state()
 
     def _record_ack(self, ack: CommandAck) -> None:
-        """Record the bridge selected at worker publish time."""
+        """Record the correlated handoff used by this model, not motor receipt."""
         self._last_bridge = ack.bridge.bridge_id
+        self._last_handoff = (ack.bridge.bridge_id, ack.command_id)
         self._degraded = ack.bridge.area_id != self._config.area_id
 
     def _start_motion(
@@ -1438,8 +1413,6 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
         if self._motion_token is not token:
             return
         self._position = self._motion_target
-        # Ran its whole configured duration plus margin. If that landed on a
-        # limit the estimate now has a genuine physical reference behind it.
         self._anchor_if_at_limit(observed=not self._motion_recovered)
         if self._motion_recovered:
             # RX after restore proves only that no newer press arrived. It
