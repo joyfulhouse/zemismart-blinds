@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from .state_sync import HeardEvent
 
 from .cover import (
+    _ATTR_MOTION_SOURCE,
     _ATTR_POSITION_CONFIDENCE,
     _COMMAND_TIMEOUT_FAILURES,
     _LOGGER,
@@ -252,6 +253,14 @@ class ZemismartAggregateCover(_ZemismartCoverEntity):
         return any(member.is_closing for member in self._members())
 
     @property
+    def motion_source(self) -> str | None:
+        """Describe the active members without letting an idle member vote."""
+        sources = {member.motion_source for member in self._members()} - {None}
+        if len(sources) > 1:
+            return "mixed"
+        return next(iter(sources), None)
+
+    @property
     def is_closed(self) -> bool | None:
         """Closed iff every member is closed; open if any is open; else unknown."""
         states = [member.is_closed for member in self._members()]
@@ -331,6 +340,7 @@ class ZemismartAggregateCover(_ZemismartCoverEntity):
             "unmodelled_channels": list(self._unmodelled_channels()),
             "remote": self._config.remote_key,
             "role": self._config.role.value,
+            _ATTR_MOTION_SOURCE: self.motion_source,
             _ATTR_POSITION_CONFIDENCE: self.position_confidence,
         }
 

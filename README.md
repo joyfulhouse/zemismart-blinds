@@ -201,6 +201,31 @@ If a blind genuinely matters to an automation, verify by eye or trigger on somet
 
 </details>
 
+## Reacting to a remote press
+
+With live state sync, `zemismart_blinds_heard_press` fires once per matching entity for each
+debounced press classified as external, including STOP when idle. Filter on one group to get one
+trigger even if several leaves match. `channels` lists all channels on the press, not just the
+intersection with that entity. A heard frame is not proof of human intent or motor movement;
+reception can miss a press and echo filtering can hide a matching press after a command.
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: zemismart_blinds_heard_press
+    event_data:
+      entity_id: cover.living_room_blinds
+actions:
+  - action: timer.start
+    target:
+      entity_id: timer.living_room_manual_hold
+```
+
+The `motion_source` attribute describes the **current travel estimate**: `commanded` for a
+Home Assistant command, `heard` for an external press, or `null` while idle. A group considers
+only its moving members and reports `mixed` if both sources are active. Use the event rather
+than waiting for a state change to catch repeated presses or a STOP.
+
 ## Automation example
 
 ```yaml
