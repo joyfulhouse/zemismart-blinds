@@ -864,6 +864,39 @@ def test_bridge_selection_prefers_online_same_area() -> None:
     assert registry.resolve("living_room").bridge_id == "bridge-a"
 
 
+@pytest.mark.parametrize("metadata", [{"area": "living_room"}, {"default": True}, {}])
+@pytest.mark.parametrize("invalid_boot", [None, True, -1, 2**32])
+def test_bridge_selection_prefers_usable_boot_within_tier(
+    metadata: dict[str, object], invalid_boot: object
+) -> None:
+    """Only routable boot snapshots win ties; equal candidates stay ordered by id."""
+    registry = BridgeRegistry()
+    for bridge_id, boot in (("a", invalid_boot), ("c", 7), ("b", 0)):
+        registry.update_info(bridge_id, {**metadata, "boot": boot})
+        registry.update_availability(bridge_id, "online")
+
+    assert registry.resolve("living_room").bridge_id == "b"
+    registry.update_availability("b", "offline")
+    assert registry.resolve("living_room").bridge_id == "c"
+    registry.update_info("c", metadata)
+    assert registry.resolve("living_room").bridge_id == "a"
+
+
+def test_bridge_selection_boot_does_not_override_routing_tiers() -> None:
+    """Boot evidence does not imply a better RF path across areas."""
+    registry = BridgeRegistry()
+    registry.update_info("other", {"boot": 7})
+    registry.update_info("default", {"default": True})
+    registry.update_info("local", {"area": "living_room"})
+    for bridge_id in ("local", "default", "other"):
+        registry.update_availability(bridge_id, "online")
+
+    assert registry.resolve("living_room").bridge_id == "local"
+    assert registry.resolve("missing").bridge_id == "default"
+    registry.update_info("default", {"default": True, "boot": 7})
+    assert registry.resolve("living_room").bridge_id == "local"
+
+
 def test_bridge_selection_falls_back_to_default_then_any_online() -> None:
     """Resolution uses the configured default, then a deterministic online fallback."""
     registry = BridgeRegistry()

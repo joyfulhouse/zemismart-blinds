@@ -288,7 +288,10 @@ important.
   reception is limited to the Learn wizard.
 - **`/tx` commands carry the bridge's `boot` id.** Since 0.8.0 the integration stamps every `/tx`
   publish with the `boot` value from the bridge's own retained `/info`, and refuses to publish to
-  a bridge it has no boot evidence for. Firmware ≤ 1.3.0 ignores the field; firmware v1.4.0 is the
+  a bridge it has no boot evidence for. Within each routing tier (same area, default, then
+  other online bridges), a valid boot id wins ties before bridge name. A missing boot does
+  not override an active command's bridge affinity or send a STOP to a different bridge.
+  Firmware ≤ 1.3.0 ignores the field; firmware v1.4.0 is the
   first to enforce it, rejecting a mismatched or missing `boot` with `reason: boot_mismatch`. This
   integration release is meant to deploy **before** a firmware upgrade to v1.4.0 — see the
   [firmware README][bridge-repo] for the wire contract.
