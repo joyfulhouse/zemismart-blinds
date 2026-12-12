@@ -36,6 +36,7 @@ from .const import (
     DOMAIN,
     ENDPOINT_CLOSE,
     ENDPOINT_OPEN,
+    EVENT_HEARD_PRESS,
     FULL_TRAVEL_MARGIN_SECONDS,
     POSITION_UPDATE_INTERVAL_SECONDS,
     SERVICE_REANCHOR,
@@ -88,6 +89,7 @@ _ATTR_MOTION_BRIDGE = "motion_bridge"
 _ATTR_MOTION_COMMAND_ID = "motion_command_id"
 _ATTR_MOTION_DEADLINE = "motion_deadline"
 _ATTR_MOTION_DIRECTION = "motion_direction"
+_ATTR_MOTION_SOURCE = "motion_source"
 _ATTR_MOTION_STARTED = "motion_started"
 _ATTR_MOTION_START_POSITION = "motion_start_position"
 _ATTR_MOTION_TARGET = "motion_target"
@@ -378,6 +380,19 @@ class _ZemismartCoverEntity(CoverEntity):
     def _on_heard_press(self, event: HeardEvent) -> None:
         """Apply one heard physical press of this remote to this cover."""
 
+    @callback
+    def _handle_heard_press(self, event: HeardEvent) -> None:
+        """Notify automations once per matching entity, even for an idle STOP."""
+        self._on_heard_press(event)
+        self.hass.bus.async_fire(
+            EVENT_HEARD_PRESS,
+            {
+                "entity_id": self.entity_id,
+                "button": event.button,
+                "channels": sorted(event.chans),
+            },
+        )
+
     @abstractmethod
     def _takeover_state(self) -> TakeoverCoverState:
         """Return the command state the hub needs to classify a takeover."""
@@ -399,7 +414,7 @@ class _ZemismartCoverEntity(CoverEntity):
         self._unsubscribe_rx_listener = self._hub.register_rx_listener(
             self._config.remote.key,
             frozenset(self._config.channels),
-            self._on_heard_press,
+            self._handle_heard_press,
             takeover_state=self._takeover_state,
             invalidate_takeover=self._invalidate_for_takeover,
             # The hub has no other route to a loaded remote's calibration.
@@ -484,6 +499,13 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
         return self._direction < 0
 
     @property
+    def motion_source(self) -> str | None:
+        """Only a commanded motion carries a correlated command id, including on restore."""
+        if not self._direction:
+            return None
+        return "commanded" if self._motion_command_id is not None else "heard"
+
+    @property
     def is_closed(self) -> bool | None:
         """Return whether the estimate is anchored closed, or unknown."""
         position = self.current_cover_position
@@ -525,6 +547,7 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
             _ATTR_LAST_BRIDGE: self._last_bridge,
             _ATTR_DEGRADED: self._degraded,
             _ATTR_MOTION_DIRECTION: self._direction,
+            _ATTR_MOTION_SOURCE: self.motion_source,
             _ATTR_MOTION_TARGET: self._motion_target,
             _ATTR_MOTION_STARTED: self._motion_started_wall or None,
             _ATTR_MOTION_DEADLINE: self._motion_deadline_wall or None,

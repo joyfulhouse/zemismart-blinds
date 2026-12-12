@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
 from homeassistant.components.cover import ATTR_CURRENT_POSITION, ATTR_POSITION, CoverEntity
-from homeassistant.core import State
+from homeassistant.core import State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.helpers.event import async_track_state_change_event
@@ -41,7 +41,7 @@ from tests.synthetic import TEST_ACTION_BASES, TEST_PREFIX, TEST_REMOTE_ID
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Event, HomeAssistant
     from homeassistant.helpers.entity_platform import (
         AddConfigEntryEntitiesCallback,
         EntityPlatform,
@@ -874,6 +874,7 @@ async def test_restart_recovers_started_motion(hass: HomeAssistant) -> None:
             restored.extra_state_attributes["motion_command_id"] == attributes["motion_command_id"]
         )
         assert restored.extra_state_attributes["motion_bridge"] == "bridge-a"
+        assert restored.extra_state_attributes["motion_source"] == "commanded"
     finally:
         await restored.async_will_remove_from_hass()
 
@@ -5084,6 +5085,73 @@ async def test_aggregate_state_derives_from_members(hass: HomeAssistant) -> None
 
 
 @pytest.mark.asyncio
+async def test_heard_press_event_matches_entities_once_per_press(hass: HomeAssistant) -> None:
+    """RX repeats collapse before the bus, including STOP while idle."""
+    events: list[Mapping[str, Any]] = []
+    published: list[str] = []
+
+    @callback
+    def record(event: Event[dict[str, Any]]) -> None:
+        events.append(event.data)
+
+    async def publish(topic: str, _payload: str) -> None:
+        published.append(topic)
+
+    hub = ZemismartHub(online_registry(), publish)
+    first, second, group = await attach_family(hass, hub, travel=30)
+    unsubscribe = hass.bus.async_listen("zemismart_blinds_heard_press", record)
+    try:
+        for button, channels, start in (("STOP", (1,), 1000), ("UP", (1, 2), 1020)):
+            frame = encode_b0(
+                make_payload(TEST_PREFIX, TEST_REMOTE_ID, channels, button, bases=TEST_ACTION_BASES)
+            )
+            for stamp in (start, start + 10):
+                hub.handle_rx("bridge-a", {"frame": frame, "t": stamp, "boot": 7})
+            await asyncio.sleep(0)
+            expected = (first, group) if button == "STOP" else (first, second, group)
+            assert events == [
+                {"entity_id": entity.entity_id, "button": button, "channels": list(channels)}
+                for entity in expected
+            ]
+            events.clear()
+        await asyncio.sleep(0)
+        group_state = hass.states.get(group.entity_id)
+        assert group_state is not None and group_state.attributes["motion_source"] == "heard"
+        assert published == []
+    finally:
+        unsubscribe()
+        await detach_family(first, second, group)
+        hub.close()
+
+
+@pytest.mark.asyncio
+async def test_group_motion_source_tracks_only_active_members(hass: HomeAssistant) -> None:
+    """A group may simultaneously model a local command and an external press."""
+
+    async def publish(topic: str, payload: str) -> None:
+        acknowledge(hub, topic.split("/")[1], json.loads(payload))
+
+    hub = ZemismartHub(online_registry(), publish)
+    first, second, group = await attach_family(hass, hub, travel=30)
+    try:
+        assert group.extra_state_attributes["motion_source"] is None
+        await first.async_open_cover()
+        assert first.extra_state_attributes["motion_source"] == "commanded"
+        assert group.extra_state_attributes["motion_source"] == "commanded"
+        dispatch_heard_press(hub, second._config, "DOWN", (2,), at=cover_module.WALL_CLOCK())
+        assert second.extra_state_attributes["motion_source"] == "heard"
+        assert group.extra_state_attributes["motion_source"] == "mixed"
+        await first.async_stop_cover()
+        assert group.extra_state_attributes["motion_source"] == "heard"
+        dispatch_heard_press(hub, second._config, "STOP", (2,), at=cover_module.WALL_CLOCK())
+        assert second.extra_state_attributes["motion_source"] is None
+        assert group.extra_state_attributes["motion_source"] is None
+    finally:
+        await detach_family(first, second, group)
+        hub.close()
+
+
+@pytest.mark.asyncio
 async def test_aggregate_open_drives_each_member_model(hass: HomeAssistant) -> None:
     """One full-set frame starts every member's own absolute-anchor travel."""
     hub: ZemismartHub
@@ -6029,6 +6097,13 @@ async def test_round_robin_burst_does_not_re_anchor_a_fully_covered_cover(
             repeats=_ROUND_ROBIN_TRAIN_REPEATS,
         ),
     )
+    presses: list[Event[dict[str, Any]]] = []
+
+    @callback
+    def record(event: Event[dict[str, Any]]) -> None:
+        presses.append(event)
+
+    unsubscribe = hass.bus.async_listen("zemismart_blinds_heard_press", record)
     try:
         await entity.async_close_cover()
         assert entity.is_closing
@@ -6045,10 +6120,13 @@ async def test_round_robin_burst_does_not_re_anchor_a_fully_covered_cover(
         )
         hub.handle_rx("bridge-peer", {"frame": raw_frame, "t": 0, "boot": 1})
 
+        await asyncio.sleep(0)
+        assert not presses
         assert entity._intent_generation == generation_before
         assert entity._motion_command_id == real_command_id
         assert entity.is_closing
     finally:
+        unsubscribe()
         await entity.async_will_remove_from_hass()
         hub.close()
 

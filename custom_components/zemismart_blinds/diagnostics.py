@@ -50,6 +50,7 @@ _COVER_ATTRIBUTES = (
     "last_bridge",
     "degraded_bridge",
     "motion_direction",
+    "motion_source",
     "motion_target",
     "motion_started",
     "motion_deadline",

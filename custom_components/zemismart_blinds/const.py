@@ -3,6 +3,7 @@
 from typing import Final
 
 DOMAIN: Final = "zemismart_blinds"
+EVENT_HEARD_PRESS: Final = f"{DOMAIN}_heard_press"
 
 CONF_BRIDGE: Final = "bridge"
 CONF_NAME: Final = "name"
