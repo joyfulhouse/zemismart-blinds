@@ -5171,6 +5171,9 @@ async def test_aggregate_open_drives_each_member_model(hass: HomeAssistant) -> N
         assert leaf_two._motion_target == 100.0
         assert leaf_one._motion_absolute_anchor is True
         assert aggregate.is_opening  # derived
+        assert aggregate.extra_state_attributes["last_command_tx"] == "handoff_only"
+        aggregate._coordinator.unregister_leaf("sub-2")
+        assert aggregate.extra_state_attributes["last_command_tx"] == "unknown"
     finally:
         await detach_family(leaf_one, leaf_two, aggregate)
 
@@ -5190,7 +5193,13 @@ async def test_aggregate_stop_freezes_members_at_ack(hass: HomeAssistant) -> Non
     try:
         await aggregate.async_open_cover()
         assert leaf_one.is_opening
+        open_id = aggregate.extra_state_attributes["last_command_id"]
         await aggregate.async_stop_cover()
+        stop_id = aggregate.extra_state_attributes["last_command_id"]
+        assert open_id and stop_id and open_id != stop_id
+        assert stop_id == leaf_one.extra_state_attributes["last_command_id"]
+        assert stop_id == leaf_two.extra_state_attributes["last_command_id"]
+        assert aggregate.extra_state_attributes["last_command_tx"] == "handoff_only"
         assert not leaf_one.is_opening
         assert not leaf_two.is_opening
         assert leaf_one.current_cover_position is not None
@@ -5218,6 +5227,8 @@ async def test_aggregate_set_position_fans_out_with_member_timing(
         assert leaf_two._motion_target == 60.0
         assert leaf_one.is_opening  # 20 -> 60
         assert leaf_two.is_closing  # 80 -> 60
+        assert aggregate.extra_state_attributes["last_command_tx"] == "unknown"
+        assert aggregate.extra_state_attributes["last_command_id"] is None
     finally:
         await detach_family(leaf_one, leaf_two, aggregate)
 
@@ -5492,6 +5503,8 @@ async def test_unmodelled_channels_are_published_and_still_transmitted(
         assert aggregate.extra_state_attributes["unmodelled_channels"] == [6]
 
         await aggregate.async_open_cover()
+        assert slider.extra_state_attributes["last_command_tx"] == "handoff_only"
+        assert aggregate.extra_state_attributes["last_command_tx"] == "unknown"
         assert len(bodies) == 1
         assert bodies[0]["raw"] == encode_b0(
             make_payload(
@@ -6255,6 +6268,71 @@ async def test_reanchor_service_drives_leaf_to_endpoint_from_unknown(
 
 
 @pytest.mark.asyncio
+async def test_handoff_evidence_never_confirms_movement_or_retries(hass: HomeAssistant) -> None:
+    """Accepted + started with no other evidence still models a close (#19)."""
+    published: list[str] = []
+
+    async def publish(topic: str, payload: str) -> None:
+        published.append(topic)
+        acknowledge(hub, topic.split("/")[1], json.loads(payload))
+
+    hub = ZemismartHub(online_registry(), publish, command_id_factory=lambda: "close-1")
+    entity = await attach_cover(hass, hub, config=cover_config(travel=0.02))
+    try:
+        assert entity.extra_state_attributes["last_command_tx"] == "unknown"
+        await entity.async_close_cover()
+        assert entity.extra_state_attributes["last_command_tx"] == "handoff_only"
+        assert entity._motion_task is not None
+        await entity._motion_task
+        state = hass.states.get(entity.entity_id)
+        assert state is not None and state.state == "closed"
+        assert state.attributes["assumed_state"] is True
+        assert state.attributes["motion_command_id"] is None
+        assert state.attributes["last_command_tx"] == "handoff_only"
+        assert state.attributes["last_command_id"] == "close-1"
+        assert state.attributes["last_command_bridge"] == "bridge-a"
+        assert published == ["rf433/bridge-a/tx"]
+        dispatch_heard_press(
+            hub, entity._config, "STOP", entity._config.channels, at=cover_module.WALL_CLOCK()
+        )
+        assert entity.extra_state_attributes["last_command_tx"] == "unknown"
+        assert entity.extra_state_attributes["last_command_id"] is None
+    finally:
+        await entity.async_will_remove_from_hass()
+        hub.close()
+
+
+@pytest.mark.asyncio
+async def test_admission_alone_cannot_reuse_a_previous_handoff(hass: HomeAssistant) -> None:
+    """A new command that times out waiting for started cannot inherit prior evidence."""
+    attempts: list[str] = []
+
+    async def publish(topic: str, payload: str) -> None:
+        body = json.loads(payload)
+        bridge = topic.split("/")[1]
+        attempts.append(body["command_id"])
+        if len(attempts) == 1:
+            acknowledge(hub, bridge, body)
+        else:
+            hub.handle_status(bridge, {"status": "accepted", "command_id": body["command_id"]})
+
+    hub = ZemismartHub(online_registry(), publish, started_timeout=0.01)
+    entity = await attach_cover(hass, hub)
+    try:
+        await entity.async_open_cover()
+        assert entity.extra_state_attributes["last_command_id"] == attempts[0]
+        with pytest.raises(HomeAssistantError):
+            await entity.async_stop_cover()
+        assert len(attempts) == 2
+        assert entity.extra_state_attributes["last_command_tx"] == "unknown"
+        assert entity.extra_state_attributes["last_command_id"] is None
+        assert entity.extra_state_attributes["last_command_bridge"] is None
+    finally:
+        await entity.async_will_remove_from_hass()
+        hub.close()
+
+
+@pytest.mark.asyncio
 async def test_completed_endpoint_travel_publishes_anchored_not_verified(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
@@ -6556,6 +6634,9 @@ async def test_anchored_deliberately_does_not_survive_a_restart(
             "role": config.role.value,
             "motion_direction": 0,
             "position_confidence": "anchored",
+            "last_command_id": "stale",
+            "last_command_bridge": "bridge-a",
+            "last_command_tx": "handoff_only",
             "position_suspect": False,
         },
     )
@@ -6569,6 +6650,8 @@ async def test_anchored_deliberately_does_not_survive_a_restart(
     try:
         assert entity.current_cover_position == 0
         assert entity.position_confidence == "assumed"
+        assert entity.extra_state_attributes["last_command_tx"] == "unknown"
+        assert entity.extra_state_attributes["last_command_id"] is None
     finally:
         await entity.async_will_remove_from_hass()
         hub.close()
@@ -7020,8 +7103,7 @@ async def test_motion_internals_are_excluded_from_the_recorder(hass: HomeAssista
     """Motion/anchor internals are unrecorded but stay in the state machine.
 
     Restore reads the state machine, not the recorder, so excluding them costs
-    nothing at restart while dropping twelve of seventeen attributes from every
-    travel-rate history row.
+    nothing at restart while keeping command IDs out of travel-rate history.
     """
 
     async def publish(_topic: str, _payload: str) -> None:
@@ -7040,6 +7122,7 @@ async def test_motion_internals_are_excluded_from_the_recorder(hass: HomeAssista
         unrecorded = state.state_info["unrecorded_attributes"]
 
         assert unrecorded == {
+            "last_command_id",
             "motion_started",
             "motion_deadline",
             "motion_start_position",
