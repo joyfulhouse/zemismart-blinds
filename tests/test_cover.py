@@ -5227,6 +5227,7 @@ async def test_aggregate_set_position_fans_out_with_member_timing(
         assert leaf_two._motion_target == 60.0
         assert leaf_one.is_opening  # 20 -> 60
         assert leaf_two.is_closing  # 80 -> 60
+        assert aggregate.extra_state_attributes["position_feedback"] == "none"
         assert aggregate.extra_state_attributes["last_command_tx"] == "unknown"
         assert aggregate.extra_state_attributes["last_command_id"] is None
     finally:
@@ -6287,6 +6288,8 @@ async def test_handoff_evidence_never_confirms_movement_or_retries(hass: HomeAss
         state = hass.states.get(entity.entity_id)
         assert state is not None and state.state == "closed"
         assert state.attributes["assumed_state"] is True
+        assert state.attributes["position_feedback"] == "none"
+        assert state.attributes["position_confidence"] == "anchored"
         assert state.attributes["motion_command_id"] is None
         assert state.attributes["last_command_tx"] == "handoff_only"
         assert state.attributes["last_command_id"] == "close-1"
@@ -6637,6 +6640,7 @@ async def test_anchored_deliberately_does_not_survive_a_restart(
             "last_command_id": "stale",
             "last_command_bridge": "bridge-a",
             "last_command_tx": "handoff_only",
+            "last_command_boot": 7,
             "position_suspect": False,
         },
     )
@@ -6650,6 +6654,8 @@ async def test_anchored_deliberately_does_not_survive_a_restart(
     try:
         assert entity.current_cover_position == 0
         assert entity.position_confidence == "assumed"
+        assert entity.extra_state_attributes["position_feedback"] == "none"
+        assert entity.extra_state_attributes["last_command_boot"] is None
         assert entity.extra_state_attributes["last_command_tx"] == "unknown"
         assert entity.extra_state_attributes["last_command_id"] is None
     finally:

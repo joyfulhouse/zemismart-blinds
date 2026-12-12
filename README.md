@@ -142,7 +142,8 @@ To pair one:
 ## About position
 
 **Position is an estimate, not a measurement.** These motors report nothing back — the integration
-counts seconds against your configured travel time.
+counts seconds against your configured travel time. Every cover and group reports
+`position_feedback: none`, even when Home Assistant shows `closed` with `anchored` confidence.
 
 What that means day to day:
 
@@ -176,19 +177,17 @@ survive a restart for the same reason.
 A group reports `unknown` whenever any of its members has no position, and whenever a cover it is
 configured to contain has no working entity right now (a cover missing its travel times is skipped
 at startup) — in both cases the group has no position at all, and one rule holds throughout: no
-position means `unknown`. A `suspect` member still outranks that, because a blind frozen by a STOP
-nobody could corroborate says more about the group than a sibling merely being blank.
+position means `unknown`. If the group has a position, any `suspect` member makes it `suspect`.
 
 **Channels with no cover configured for them are a different matter.** A group on channels `1,2,3,4,5,6`
 with covers for only `1`–`5` derives its position, its open/closed state and its confidence from
 those five; channel 6 is *unmodelled* and disregarded, because nothing in Home Assistant describes
-it. The group still transmits open, close and stop to all six channels — the physical remote's
-group button always did — so channel 6 keeps moving with the rest; it simply contributes nothing to
-what the group reports. Setting a percentage moves only the covers that model a channel. Each group
-publishes an `unmodelled_channels` attribute listing them, empty when there are none.
+it. The group's open, close and stop commands still address all six channels, but the integration
+cannot tell what happened on channel 6. Setting a percentage targets only the covers that model a
+channel. Each group lists the channels it cannot model in `unmodelled_channels`.
 
-`zemismart_blinds.reanchor` drives a cover to a hard endpoint on purpose, which is how you get
-back to `anchored` from `suspect` or `unknown`.
+`zemismart_blinds.reanchor` requests a full open or close to reset the travel estimate.
+It cannot check that the blind reached the requested endpoint.
 
 ### What the bridge reported: `last_command_tx`
 
@@ -197,9 +196,11 @@ back to `anchored` from `suspect` or `unknown`.
 Even hearing the frame on another bridge cannot establish what a motor did. Use an independent
 sensor when an automation needs to know whether the blind actually closed.
 
-`last_command_bridge` and `last_command_id` identify the command (including STOP) used by the
-model. This evidence outlasts the travel timer, not a reload. A heard press or model invalidation
-clears it to `unknown` with null identifiers. A group shows `handoff_only` only when every channel
+`last_command_bridge`, `last_command_boot` and `last_command_id` identify the command (including
+STOP) used by the model. A legacy status can omit the boot ID, but a malformed or conflicting
+boot in `accepted` or `started` leaves the evidence `unknown`. This evidence outlasts the travel
+timer, not a reload. A heard press or model invalidation clears it to `unknown` with null
+identifiers. A group shows `handoff_only` only when every channel
 has a live model and all members share the same handoff. Separate commands, even if they all
 headed in the same direction, do not establish a single group handoff. `unknown` is not evidence
 of failure. These attributes are diagnostic only: they never trigger retries or change routing.
@@ -212,6 +213,20 @@ requested phase counts yields `evidence: handoffs_complete`. This accounts for U
 only. A truncated report still shows the counts and interruption, with `evidence: unknown`.
 Missing, invalid, unsupported or evicted evidence is also `unknown`. Only the most recent 128
 eligible commands are tracked, in memory. Reports never update the live position or confidence.
+
+`last_command_coprocessor_completion` is `unknown`: the supported contract provides no
+radio completion report. Separately, `last_command_peer_observation` in the download reports:
+
+- `observed`: another bridge captured a matching UP, DOWN or STOP in the command's echo window.
+  `matches` lists the receiving bridges, their boot IDs and distinct buttons. A matching press
+  can also come from a remote. These are not repeat counts or evidence of motor receipt.
+- `not_observed`: no such match recorded so far. `eligible_peers` counts other online bridges
+  advertising listening and a valid boot at publication, not guaranteed reception.
+- `unavailable`: no eligible peer, no shared command, a changed transmitter boot, or no retained
+  observation window. This cache covers at most 128 local movement commands per hub, in memory.
+
+Peer observations do not require terminal-summary support. Neither a missing observation nor a
+truncated summary triggers another command.
 
 ## Reacting to a remote press
 
@@ -308,10 +323,8 @@ important.
   or **26.5 s** at the maximum of 20. Several blinds moving at once through one bridge stretches
   that too — about **21 s** at the default with seven moving together.
 
-  **Your blind still stops.** The remote talks straight to the motor; nothing here sits in
-  between. What lags is only Home Assistant noticing you took over, so its position estimate can
-  be wrong until the next command. This also only applies to *partial* position moves — a plain
-  open or close is recognised immediately, however many blinds are moving.
+  The remote talks directly to the motor. Home Assistant can miss a takeover even when the motor
+  responds, and a STOP heard by a bridge does not establish that the motor stopped.
 - **A bridge that loses Wi-Fi mid-command** still runs its already-armed stop timer locally. Other
   bridges take over meanwhile, and that late stop can still reach the motor. Re-issue the movement
   if a blind stops unexpectedly.

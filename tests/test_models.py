@@ -1668,6 +1668,8 @@ async def test_pending_command_holds_peer_echo_until_started_confirmation() -> N
     registry = BridgeRegistry()
     registry.update_info("bridge-a", {"boot": 7})
     registry.update_availability("bridge-a", "online")
+    registry.update_info("bridge-b", {"boot": _STATE_SYNC_BOOT, "listen": True})
+    registry.update_availability("bridge-b", "online")
     published: list[dict[str, Any]] = []
     enqueued = asyncio.Event()
     clocks = SteppableClocks()
@@ -1713,6 +1715,10 @@ async def test_pending_command_holds_peer_echo_until_started_confirmation() -> N
         assert events == []
         assert not hub._state_sync._holds
         assert "ledger-confirmed" in hub._recent_emission_proofs
+        key = ("bridge-a", 7, "ledger-confirmed")
+        assert hub.peer_observations.diagnostics(*key)["matches"] == [
+            {"bridge_id": "bridge-b", "boot": _STATE_SYNC_BOOT, "buttons": ["DOWN"]}
+        ]
 
         clocks.advance(_LEDGER_STOP_AFTER_MS / _MILLISECONDS_PER_SECOND)
         hub.handle_rx(
@@ -1724,6 +1730,10 @@ async def test_pending_command_holds_peer_echo_until_started_confirmation() -> N
             },
         )
         assert events == []
+        assert hub.peer_observations.diagnostics(*key)["matches"] == [
+            {"bridge_id": "bridge-b", "boot": _STATE_SYNC_BOOT, "buttons": ["DOWN", "STOP"]}
+        ]
+        assert len(published) == 1
     finally:
         if not transmit.done():
             transmit.cancel()

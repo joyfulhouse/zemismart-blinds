@@ -147,6 +147,7 @@ from .const import (
 from .const import (
     MQTT_ROOT,
 )
+from .peer_observation import PeerObservations
 from .state_sync import (
     BridgeClock,
     CommandLedger,
@@ -347,6 +348,14 @@ class _PendingStatuses:
     remote_key: str | None
     channels: frozenset[int]
     published_boot: int | None = None
+    handoff_correlated: bool = True
+
+    def check_evidence_boot(self, payload: Mapping[str, object]) -> None:
+        """Preserve legacy boot-less statuses, but never label a contradictory boot."""
+        if self.published_boot is None or (
+            "boot" in payload and _strict_uint32(payload["boot"]) != self.published_boot
+        ):
+            self.handoff_correlated = False
 
 
 @dataclass(slots=True)
@@ -430,6 +439,7 @@ class CommandAck:
     deadline: float | None
     deadline_monotonic: float | None
     published_boot: int | None = None
+    handoff_correlated: bool = True
 
 
 type CommandResult = CommandAck | Literal["superseded"]
@@ -533,6 +543,7 @@ class ZemismartHub:
             raise ValueError(msg)
         self.registry = registry
         self.tx_summaries = TxSummaries(registry)
+        self.peer_observations = PeerObservations(registry)
         self._publisher = publisher
         self._ack_timeout = ack_timeout
         self._started_timeout = started_timeout
@@ -560,6 +571,7 @@ class ZemismartHub:
             resolve_bases=self._resolve_remote_bases,
             dispatch=self._dispatch_heard,
             on_emission_proof=self._record_emission_proof,
+            on_peer_match=self.peer_observations.observe,
             monotonic_now=self._monotonic_now,
         )
         self._pending: dict[tuple[str, str], _PendingStatuses] = {}
@@ -1085,6 +1097,7 @@ class ZemismartHub:
             return self._handle_started_status(bridge_id, command_id, pending, decoded)
         if pending.admission.done():
             return False
+        pending.check_evidence_boot(decoded)
         raw_reason = decoded.get("reason")
         pending.admission.set_result(
             _BridgeStatus(
@@ -1154,6 +1167,7 @@ class ZemismartHub:
         """Resolve first dispatch and correlate an optional bridge clock sample."""
         if pending.started.done():
             return False
+        pending.check_evidence_boot(decoded)
         received_at = self._now()
         received_at_monotonic = self._monotonic_now()
         t = _strict_uint32(decoded.get("t"))
@@ -2314,6 +2328,8 @@ class ZemismartHub:
         if pending is not None:
             pending.published_boot = boot
             self.tx_summaries.expect((bridge_id, boot, command_id), body)
+            if command.ledger_registered:
+                self.peer_observations.expect(bridge_id, boot, command_id)
         await self._publisher(topic, payload)
 
     def _air_bridge_boot(self, bridge_id: str) -> int | None:
@@ -2468,6 +2484,7 @@ class ZemismartHub:
             bridge=bridge,
             command_id=command_id,
             published_boot=pending.published_boot,
+            handoff_correlated=pending.handoff_correlated,
             acknowledged_at=status.acknowledged_at,
             started_at=started.started_at,
             started_at_monotonic=started.started_at_monotonic,
@@ -2770,6 +2787,7 @@ class ZemismartHub:
             pending.started.cancel()
         self._pending.clear()
         self.tx_summaries.clear()
+        self.peer_observations.clear()
         self.displaced_listeners.clear()
         self.emission_proof_listeners.clear()
         self.bridge_listeners.clear()

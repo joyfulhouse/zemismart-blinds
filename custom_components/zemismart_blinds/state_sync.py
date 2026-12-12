@@ -193,6 +193,7 @@ class _HeldCapture:
     heard_at: float
     heard_at_monotonic: float
     bridge_id: str
+    boot: int
     held_at_monotonic: float
 
 
@@ -227,6 +228,7 @@ class StateSyncConsumer:
         on_emission_proof: Callable[[str], None],
         monotonic_now: Callable[[], float],
         resolve_bases: BasesResolver | None = None,
+        on_peer_match: Callable[[str, str, str, int, str], None] | None = None,
     ) -> None:
         """Initialize the classifier with injected state and side effects."""
         self._ledger = ledger
@@ -234,6 +236,7 @@ class StateSyncConsumer:
         self._resolve_bases = resolve_bases
         self._dispatch = dispatch
         self._on_emission_proof = on_emission_proof
+        self._on_peer_match = on_peer_match
         self._monotonic_now = monotonic_now
         self._exact_events: dict[_ExactEventKey, float] = {}
         self._debounce: dict[FrameSignature, _DebounceStamp] = {}
@@ -287,6 +290,7 @@ class StateSyncConsumer:
             heard_at_monotonic,
             bridge_id,
             received_at_monotonic,
+            boot=boot,
             received_at_monotonic=received_at_monotonic,
             hold_pending=True,
         )
@@ -316,6 +320,7 @@ class StateSyncConsumer:
                 capture.heard_at_monotonic,
                 capture.bridge_id,
                 seen_at_monotonic,
+                boot=capture.boot,
                 received_at_monotonic=capture.held_at_monotonic,
                 hold_pending=True,
             )
@@ -412,6 +417,7 @@ class StateSyncConsumer:
                 capture.heard_at_monotonic,
                 capture.bridge_id,
                 seen_at_monotonic,
+                boot=capture.boot,
                 received_at_monotonic=capture.held_at_monotonic,
                 hold_pending=False,
             )
@@ -454,6 +460,7 @@ class StateSyncConsumer:
         bridge_id: str,
         seen_at_monotonic: float,
         *,
+        boot: int,
         received_at_monotonic: float,
         hold_pending: bool,
     ) -> None:
@@ -464,6 +471,10 @@ class StateSyncConsumer:
             if phase == "confirmed":
                 if bridge_id != command_bridge:
                     self._on_emission_proof(command_id)
+                    if self._on_peer_match is not None:
+                        self._on_peer_match(
+                            command_bridge, command_id, bridge_id, boot, signature[2]
+                        )
                 return
             if hold_pending:
                 self._hold(
@@ -472,6 +483,7 @@ class StateSyncConsumer:
                     heard_at,
                     heard_at_monotonic,
                     bridge_id,
+                    boot,
                     seen_at_monotonic,
                 )
                 return
@@ -491,6 +503,7 @@ class StateSyncConsumer:
         heard_at: float,
         heard_at_monotonic: float,
         bridge_id: str,
+        boot: int,
         seen_at_monotonic: float,
     ) -> None:
         """Append one pending capture while preserving a strict queue cap."""
@@ -501,6 +514,7 @@ class StateSyncConsumer:
                 heard_at=heard_at,
                 heard_at_monotonic=heard_at_monotonic,
                 bridge_id=bridge_id,
+                boot=boot,
                 held_at_monotonic=seen_at_monotonic,
             ),
         )
@@ -533,6 +547,7 @@ class StateSyncConsumer:
             evicted.heard_at_monotonic,
             evicted.bridge_id,
             seen_at_monotonic,
+            boot=evicted.boot,
             received_at_monotonic=evicted.held_at_monotonic,
             hold_pending=False,
         )
