@@ -142,8 +142,9 @@ class BridgeRegistry:
         )
 
     def resolve(self, area_id: str) -> BridgeInfo:
-        """Choose one online bridge: same area, default, then deterministic fallback."""
+        """Prefer a publishable boot within each tier, then the lowest bridge id."""
         online = [bridge for bridge in self.bridges if bridge.online]
+        online.sort(key=lambda bridge: bridge.boot is None or not 0 <= bridge.boot < 2**32)
         same_area = [bridge for bridge in online if bridge.area_id == area_id]
         if same_area:
             return same_area[0]
