@@ -51,6 +51,7 @@ _COVER_ATTRIBUTES = (
     "last_command_tx",
     "last_command_id",
     "last_command_bridge",
+    "last_command_boot",
     "degraded_bridge",
     "motion_direction",
     "motion_source",
@@ -120,6 +121,11 @@ async def async_get_config_entry_diagnostics[RuntimeT](
         }
         cover.update(
             {name: attributes.get(name) for name in _COVER_ATTRIBUTES if name in attributes}
+        )
+        cover["last_command_summary"] = hub.tx_summaries.diagnostics(
+            attributes.get("last_command_bridge"),
+            attributes.get("last_command_boot"),
+            attributes.get("last_command_id"),
         )
         covers.append(cover)
 

@@ -204,6 +204,15 @@ has a live model and all members share the same handoff. Separate commands, even
 headed in the same direction, do not establish a single group handoff. `unknown` is not evidence
 of failure. These attributes are diagnostic only: they never trigger retries or change routing.
 
+The diagnostics download also includes `last_command_summary` for each cover. This optional
+report requires contract v3 and explicit integer capabilities `tx_summary: 1`, `a0_complete: 0`
+in the bridge's retained `/info`. Do not assume support from the firmware version alone.
+Only a complete, untruncated report matching the bridge, `last_command_boot`, command ID and
+requested phase counts yields `evidence: handoffs_complete`. This accounts for UART writes
+only. A truncated report still shows the counts and interruption, with `evidence: unknown`.
+Missing, invalid, unsupported or evicted evidence is also `unknown`. Only the most recent 128
+eligible commands are tracked, in memory. Reports never update the live position or confidence.
+
 ## Reacting to a remote press
 
 With live state sync, `zemismart_blinds_heard_press` fires once per matching entity for each
