@@ -155,6 +155,7 @@ from .state_sync import (
     StateSyncConsumer,
     frame_signature,
 )
+from .tx_summary import TxSummaries
 
 if TYPE_CHECKING:
     from .air import AirPlan
@@ -345,6 +346,7 @@ class _PendingStatuses:
     started: asyncio.Future[_StartedStatus]
     remote_key: str | None
     channels: frozenset[int]
+    published_boot: int | None = None
 
 
 @dataclass(slots=True)
@@ -427,6 +429,7 @@ class CommandAck:
     started_at_monotonic: float
     deadline: float | None
     deadline_monotonic: float | None
+    published_boot: int | None = None
 
 
 type CommandResult = CommandAck | Literal["superseded"]
@@ -529,6 +532,7 @@ class ZemismartHub:
             msg = "ack_timeout and started_timeout must be greater than zero"
             raise ValueError(msg)
         self.registry = registry
+        self.tx_summaries = TxSummaries(registry)
         self._publisher = publisher
         self._ack_timeout = ack_timeout
         self._started_timeout = started_timeout
@@ -1049,7 +1053,7 @@ class ZemismartHub:
         bridge_id: str,
         payload: str | bytes | bytearray | Mapping[str, object],
     ) -> bool:
-        """Resolve only a correlated admission or first-dispatch status."""
+        """Keep optional UART observations separate from lifecycle resolution."""
         decoded: object
         if isinstance(payload, bytes | bytearray | str):
             try:
@@ -1063,12 +1067,11 @@ class ZemismartHub:
             return False
         raw_status = decoded.get("status")
         command_id = decoded.get("command_id")
-        if (
-            not isinstance(raw_status, str)
-            or raw_status not in {"accepted", "rejected", "started", "displaced", "disarmed"}
-            or not isinstance(command_id, str)
-            or not command_id
-        ):
+        if not isinstance(command_id, str) or not command_id or not isinstance(raw_status, str):
+            return False
+        if raw_status == "tx_summary":
+            return self.tx_summaries.observe(bridge_id, command_id, decoded)
+        if raw_status not in {"accepted", "rejected", "started", "displaced", "disarmed"}:
             return False
         if raw_status == "disarmed":
             self.on_disarmed(bridge_id, command_id)
@@ -2308,6 +2311,9 @@ class ZemismartHub:
         body["boot"] = boot
         payload = json.dumps(body, separators=(",", ":"))
         self._register_command_ledger(command, bridge_id, command_id)
+        if pending is not None:
+            pending.published_boot = boot
+            self.tx_summaries.expect((bridge_id, boot, command_id), body)
         await self._publisher(topic, payload)
 
     def _air_bridge_boot(self, bridge_id: str) -> int | None:
@@ -2461,6 +2467,7 @@ class ZemismartHub:
         return CommandAck(
             bridge=bridge,
             command_id=command_id,
+            published_boot=pending.published_boot,
             acknowledged_at=status.acknowledged_at,
             started_at=started.started_at,
             started_at_monotonic=started.started_at_monotonic,
@@ -2762,6 +2769,7 @@ class ZemismartHub:
             pending.admission.cancel()
             pending.started.cancel()
         self._pending.clear()
+        self.tx_summaries.clear()
         self.displaced_listeners.clear()
         self.emission_proof_listeners.clear()
         self.bridge_listeners.clear()

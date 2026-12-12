@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Final
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+from typing import Final
 
 # The legacy namespace is retained deliberately by the pure-move contract.
 _LOGGER = logging.getLogger("custom_components.zemismart_blinds.models")
@@ -34,6 +32,7 @@ class BridgeInfo:
     boot: int | None = None
     listen: bool | None = None
     contract_v: int | None = None
+    supports_tx_summary: bool = False
 
 
 class BridgeRegistry:
@@ -130,6 +129,18 @@ class BridgeRegistry:
             if isinstance(raw_contract_v, int) and not isinstance(raw_contract_v, bool)
             else None
         )
+        caps = payload.get("caps")
+        supports_tx_summary = (
+            contract_v == 3
+            and boot is not None
+            and 0 <= boot < 2**32
+            and payload.get("bridge", bridge_id) == bridge_id
+            and isinstance(caps, Mapping)
+            and type(caps.get("tx_summary")) is int
+            and caps["tx_summary"] == 1
+            and type(caps.get("a0_complete")) is int
+            and caps["a0_complete"] == 0
+        )
         self._store(
             replace(
                 current,
@@ -138,8 +149,14 @@ class BridgeRegistry:
                 boot=boot,
                 listen=listen,
                 contract_v=contract_v,
+                supports_tx_summary=supports_tx_summary,
             )
         )
+
+    def summary_boot(self, bridge_id: str) -> int | None:
+        """Return the boot advertising the exact supported UART summary contract."""
+        bridge = self._bridges.get(bridge_id)
+        return bridge.boot if bridge and bridge.supports_tx_summary else None
 
     def resolve(self, area_id: str) -> BridgeInfo:
         """Prefer a publishable boot within each tier, then the lowest bridge id."""

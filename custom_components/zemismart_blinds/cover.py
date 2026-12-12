@@ -311,12 +311,13 @@ def _number(value: object) -> float | None:
     return float(value)
 
 
-def _command_evidence(handoff: tuple[str, str] | None) -> dict[str, str | None]:
+def _command_evidence(handoff: tuple[str, str, int | None] | None) -> dict[str, str | int | None]:
     """Describe a first UART handoff, independently of travel and peer reception."""
     return {
         "last_command_tx": "handoff_only" if handoff else "unknown",
         "last_command_bridge": handoff[0] if handoff else None,
         _ATTR_LAST_COMMAND_ID: handoff[1] if handoff else None,
+        "last_command_boot": handoff[2] if handoff else None,
     }
 
 
@@ -479,7 +480,7 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
         self._motion_token: object | None = None
         self._motion_task: asyncio.Task[None] | None = None
         self._last_bridge: str | None = None
-        self._last_handoff: tuple[str, str] | None = None
+        self._last_handoff: tuple[str, str, int | None] | None = None
         self._degraded = False
         self._intent_generation = 0
         self._restore_epoch = 0
@@ -1141,7 +1142,7 @@ class ZemismartCover(_ZemismartCoverEntity, RestoreEntity):
     def _record_ack(self, ack: CommandAck) -> None:
         """Record the correlated handoff used by this model, not motor receipt."""
         self._last_bridge = ack.bridge.bridge_id
-        self._last_handoff = (ack.bridge.bridge_id, ack.command_id)
+        self._last_handoff = (ack.bridge.bridge_id, ack.command_id, ack.published_boot)
         self._degraded = ack.bridge.area_id != self._config.area_id
 
     def _start_motion(
