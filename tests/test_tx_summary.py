@@ -5,6 +5,7 @@ Fixture: joyfulhouse/esphome-rf433-mqtt-bridge@92e4592227f150c2509fd9a31dc5c904b
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,7 +20,7 @@ from custom_components.zemismart_blinds.diagnostics import async_get_config_entr
 from custom_components.zemismart_blinds.models import BridgeRegistry, DomainRuntime, ZemismartHub
 from custom_components.zemismart_blinds.peer_observation import PeerObservations
 from custom_components.zemismart_blinds.tx_summary import TxSummaries
-from tests.test_cover import attach_cover
+from tests.test_cover import attach_cover, attach_family, attach_kitchen_family, detach_family
 from tests.test_init import add_to_manager, config_entry, message
 from tests.test_models import accept_and_start, action_only_config
 
@@ -32,6 +33,119 @@ COMPLETE, DEADLINE = (item["payload"] for item in WIRE["tx_summaries"])
 BRIDGE = INFO["bridge"]
 KEY = (BRIDGE, INFO["boot"], COMPLETE["command_id"])
 UNKNOWN = {"evidence": "unknown"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("topology", ["complete", "unmodelled", "missing", "interrupted"])
+async def test_group_diagnostics_require_same_handoff_on_every_channel(
+    hass: HomeAssistant, topology: str
+) -> None:
+    """Never attribute one member's observations to the rest of a group."""
+    publications: list[str] = []
+    frames: list[str] = []
+
+    async def publish(topic: str, payload: str) -> None:
+        publications.append(topic)
+        body = json.loads(payload)
+        frames.append(body["raw"])
+        accept_and_start(hub, BRIDGE, body)
+
+    registry = BridgeRegistry()
+    registry.update_info(BRIDGE, {**INFO, "default": True})
+    registry.update_availability(BRIDGE, "online")
+    registry.update_info("listener", {"listen": True, "boot": 42})
+    registry.update_availability("listener", "online")
+    ids = iter((KEY[2], "leaf-stop"))
+    hub = ZemismartHub(registry, publish, command_id_factory=lambda: next(ids))
+    hass.data[DOMAIN] = DomainRuntime(hub=hub, unsubscribers=[])
+    entry = config_entry("remote-entry")
+    add_to_manager(hass, entry)
+    names = (
+        ("slider", "counter", "sink", "kitchen")
+        if topology == "unmodelled"
+        else ("channel_1", "channel_2", "both")
+    )
+    for name in names:
+        er.async_get(hass).async_get_or_create(
+            "cover", DOMAIN, name, config_entry=entry, suggested_object_id=name
+        )
+    family = (
+        await attach_kitchen_family(hass, hub, travel=30)
+        if topology == "unmodelled"
+        else await attach_family(hass, hub, travel=30)
+    )
+    first, second, group = family[0], family[1], family[-1]
+
+    async def snapshot() -> dict[str, dict[str, Any]]:
+        dump = await async_get_config_entry_diagnostics(hass, entry)
+        covers = dump["covers"]
+        assert isinstance(covers, list)
+        return {cover["entity_id"]: cover for cover in covers}
+
+    def assert_withheld(cover: dict[str, Any]) -> None:
+        assert cover["last_command_tx"] == "unknown"
+        assert cover["last_command_id"] is None
+        assert cover["last_command_bridge"] is None
+        assert cover["last_command_boot"] is None
+        assert cover["last_command_summary"] == UNKNOWN
+        assert cover["last_command_peer_observation"] == {"status": "unavailable"}
+
+    try:
+        if topology == "missing":
+            group._coordinator.unregister_leaf(second._cover_id)
+        await group.async_close_cover()
+        summary = {**COMPLETE, "action_requested": 2, "action_handoffs": 2}
+        assert hub.handle_status(BRIDGE, summary)
+        hub.handle_rx("listener", {"frame": frames[0], "t": 10, "boot": 42})
+        await asyncio.sleep(0)
+        rows = await snapshot()
+        assert rows[first.entity_id]["last_command_summary"]["evidence"] == "handoffs_complete"
+        assert rows[first.entity_id]["last_command_peer_observation"]["status"] == "observed"
+        assert publications == [f"rf433/{BRIDGE}/tx"]
+        if topology in {"unmodelled", "missing"}:
+            assert_withheld(rows[group.entity_id])
+            return
+        for row in rows.values():
+            assert row["last_command_id"] == KEY[2]
+            assert row["last_command_summary"]["evidence"] == "handoffs_complete"
+            assert row["last_command_peer_observation"]["status"] == "observed"
+        if topology == "interrupted":
+            leaf = hass.states.get(second.entity_id)
+            assert leaf is not None
+            for state, change in (
+                ("unavailable", {}),
+                ("unknown", {"last_command_tx": "unknown"}),
+                (leaf.state, {"restored": True}),
+                (leaf.state, {"last_command_boot": 124}),
+                (leaf.state, {"last_command_bridge": "other"}),
+                (leaf.state, {"channels": None}),
+                (leaf.state, {"remote": "another-remote"}),
+            ):
+                hass.states.async_set(second.entity_id, state, {**leaf.attributes, **change})
+                assert_withheld((await snapshot())[group.entity_id])
+            hass.states.async_remove(second.entity_id)
+            assert_withheld((await snapshot())[group.entity_id])
+            assert publications == [f"rf433/{BRIDGE}/tx"]
+            return
+        registry.update_info(BRIDGE, {**INFO, "boot": 124})
+        assert not hub.handle_status(BRIDGE, summary)
+        for row in (await snapshot()).values():
+            assert row["last_command_summary"] == UNKNOWN
+            assert row["last_command_peer_observation"] == {"status": "unavailable"}
+        registry.update_info(BRIDGE, INFO)
+        await first.async_stop_cover()
+        rows = await snapshot()
+        assert rows[first.entity_id]["last_command_id"] == "leaf-stop"
+        assert rows[second.entity_id]["last_command_id"] == KEY[2]
+        assert rows[second.entity_id]["last_command_summary"]["evidence"] == "handoffs_complete"
+        assert_withheld(rows[group.entity_id])
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert_withheld((await snapshot())[group.entity_id])
+        assert publications == [f"rf433/{BRIDGE}/tx"] * 2
+    finally:
+        await detach_family(*family)
+        hub.close()
 
 
 @pytest.mark.asyncio

@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE
 from homeassistant.helpers import entity_registry as er
 
+from .config_models import Role
 from .const import (
     CONF_BASE_DOWN,
     CONF_BASE_STOP,
@@ -18,8 +20,10 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import HomeAssistant, State
 
     from .models import DomainRuntime
 
@@ -96,6 +100,58 @@ class _Pseudonyms:
         return self._labels[remote_key]
 
 
+_HANDOFF_KEYS = ("last_command_bridge", "last_command_boot", "last_command_id")
+
+
+def _channels(state: State) -> set[int]:
+    """Do not credit missing or malformed channel lists toward group coverage."""
+    values = state.attributes.get("channels")
+    if not isinstance(values, list | tuple) or not all(type(value) is int for value in values):
+        return set()
+    return set(values)
+
+
+def _live_handoff(state: State) -> bool:
+    """Only live, fully attributed handoffs can support a group observation."""
+    attrs = state.attributes
+    boot = attrs.get("last_command_boot")
+    return (
+        state.state != STATE_UNAVAILABLE
+        and not attrs.get(ATTR_RESTORED)
+        and attrs.get("last_command_tx") == "handoff_only"
+        and bool(attrs.get("last_command_id"))
+        and bool(attrs.get("last_command_bridge"))
+        and type(boot) is int
+        and 0 <= boot < 2**32
+    )
+
+
+def _members_share_handoff(group: State, states: Iterable[State | None]) -> bool:
+    """Cross-check the batched group state against the leaves in this same download."""
+    attrs = group.attributes
+    if not _live_handoff(group) or not attrs.get("remote") or attrs.get("unmodelled_channels"):
+        return False
+    channels = _channels(group)
+    if not channels:
+        return False
+    covered: set[int] = set()
+    for state in states:
+        if state is None:
+            continue
+        leaf = state.attributes
+        if leaf.get("role") != Role.LEAF or leaf.get("remote") != attrs["remote"]:
+            continue
+        addressed = channels.intersection(_channels(state))
+        if not addressed:
+            continue
+        if not _live_handoff(state) or any(
+            leaf.get(key) != attrs.get(key) for key in _HANDOFF_KEYS
+        ):
+            return False
+        covered.update(addressed)
+    return covered == channels
+
+
 async def async_get_config_entry_diagnostics[RuntimeT](
     hass: HomeAssistant,
     entry: ConfigEntry[RuntimeT],
@@ -107,15 +163,18 @@ async def async_get_config_entry_diagnostics[RuntimeT](
     registry = er.async_get(hass)
     pseudonyms = _Pseudonyms()
     covers: list[dict[str, object]] = []
-    for row in er.async_entries_for_config_entry(registry, entry.entry_id):
-        state = hass.states.get(row.entity_id)
+    states = {
+        row.entity_id: hass.states.get(row.entity_id)
+        for row in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    for entity_id, state in states.items():
         if state is None:
-            covers.append({"entity_id": row.entity_id, "state": None})
+            covers.append({"entity_id": entity_id, "state": None})
             continue
         attributes = state.attributes
         remote_key = attributes.get("remote")
         cover: dict[str, object] = {
-            "entity_id": row.entity_id,
+            "entity_id": entity_id,
             "state": state.state,
             "current_position": attributes.get("current_position"),
             "remote": pseudonyms.of(str(remote_key)) if remote_key is not None else None,
@@ -123,11 +182,13 @@ async def async_get_config_entry_diagnostics[RuntimeT](
         cover.update(
             {name: attributes.get(name) for name in _COVER_ATTRIBUTES if name in attributes}
         )
-        command = (
-            attributes.get("last_command_bridge"),
-            attributes.get("last_command_boot"),
-            attributes.get("last_command_id"),
-        )
+        if attributes.get("role") == Role.AGGREGATE and not _members_share_handoff(
+            state, states.values()
+        ):
+            cover["last_command_tx"] = "unknown"
+            for key in _HANDOFF_KEYS:
+                cover[key] = None
+        command = tuple(cover.get(key) for key in _HANDOFF_KEYS)
         cover["last_command_summary"] = hub.tx_summaries.diagnostics(*command)
         cover["last_command_peer_observation"] = hub.peer_observations.diagnostics(*command)
         cover["last_command_coprocessor_completion"] = "unknown"
