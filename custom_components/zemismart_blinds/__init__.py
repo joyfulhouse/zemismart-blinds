@@ -628,6 +628,7 @@ def _ensure_remote_device(hass: HomeAssistant, entry: ZemismartConfigEntry) -> N
     delete-and-re-add, so neither an existing nor a restored device is ever
     re-homed.
     """
+    from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
 
     remote = entry.runtime_data.remote
@@ -668,7 +669,8 @@ def _ensure_remote_device(hass: HomeAssistant, entry: ZemismartConfigEntry) -> N
         model="RF433 remote",
         name=remote.name,
     )
-    if not existed and not restored:
+    # The configured routing area may have disappeared while setup was pending.
+    if not existed and not restored and ar.async_get(hass).async_get_area(remote.area_id):
         registry.async_update_device(device.id, area_id=remote.area_id)
 
 

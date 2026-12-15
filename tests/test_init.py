@@ -358,6 +358,25 @@ def test_global_air_arbitration_mode_rejects_unknown_policy() -> None:
 
 
 @pytest.mark.asyncio
+async def test_missing_area_does_not_block_remote_setup(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deleted HA area must not be assigned to a new device or erase its routing hint."""
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import device_registry as dr
+
+    stub_entry_setup(hass, monkeypatch)
+    entry = config_entry("stale-area")
+    add_to_manager(hass, entry)
+    ar.async_get(hass).async_delete("living_room")
+    assert await async_setup_entry(hass, entry)
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, REMOTE_DEVICE_KEY)})
+    assert device is not None
+    assert device.area_id is None
+    assert entry.runtime_data.remote.area_id == "living_room"
+
+
+@pytest.mark.asyncio
 async def test_remote_format_entry_sets_up_with_no_entities(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
