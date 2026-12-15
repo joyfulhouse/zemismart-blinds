@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Removing an area before a new remote finishes setup can cause Home Assistant 2026.12
   to reject the device assignment. Setup now leaves the device unassigned in that case
-  and keeps the configured bridge routing area.
+  and keeps the configured bridge routing area. Re-adding a removed remote also
+  preserves its restored device area, including an explicitly cleared assignment.
 
 ## [0.9.5] - 2026-08-08
 

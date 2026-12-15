@@ -643,35 +643,21 @@ def _ensure_remote_device(hass: HomeAssistant, entry: ZemismartConfigEntry) -> N
     if existing is None:
         legacy = registry.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
         if legacy is not None:
-            existing = registry.async_update_device(
+            registry.async_update_device(
                 legacy.id,
                 new_identifiers={identifier},
             )
-    # Creation detection must precede get_or_create: a user's cleared area
-    # (area_id None on an EXISTING device) must never be re-assigned.
-    existed = existing is not None
-    # A row HA still holds in deleted_devices is RESTORED, not created.
-    # DeletedDeviceEntry deliberately carries area_id, name_by_user and labels
-    # across the delete and to_device_entry replays them, so the override is
-    # already back on the row get_or_create hands us — re-applying the
-    # configured area would be us overwriting the user, not HA losing them.
-    # This is the identical lookup get_or_create itself performs to decide
-    # restore-vs-create, and it must run FIRST because a successful restore
-    # pops the entry out of deleted_devices. Asking the registry whether it
-    # holds the row is the only sound test: a restored device the user had
-    # CLEARED comes back with area_id None, so the row's own fields cannot
-    # tell restoration from creation.
-    restored = not existed and registry.deleted_devices.get_entry({identifier}) is not None
-    device = registry.async_get_or_create(
+    # Only HA can distinguish a new device from an orphan restored after entry
+    # removal. Suggest an existing area by name so HA seeds new devices only.
+    area = ar.async_get(hass).async_get_area(remote.area_id)
+    registry.async_get_or_create(
+        suggested_area=area.name if area is not None else None,
         config_entry_id=entry.entry_id,
         identifiers={identifier},
         manufacturer="Zemismart",
         model="RF433 remote",
         name=remote.name,
     )
-    # The configured routing area may have disappeared while setup was pending.
-    if not existed and not restored and ar.async_get(hass).async_get_area(remote.area_id):
-        registry.async_update_device(device.id, area_id=remote.area_id)
 
 
 def _prune_stale_cover_devices(hass: HomeAssistant, entry: ZemismartConfigEntry) -> None:
