@@ -358,6 +358,56 @@ def test_global_air_arbitration_mode_rejects_unknown_policy() -> None:
 
 
 @pytest.mark.asyncio
+async def test_missing_area_does_not_block_remote_setup(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deleted HA area must not be assigned to a new device or erase its routing hint."""
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import device_registry as dr
+
+    stub_entry_setup(hass, monkeypatch)
+    entry = config_entry("stale-area")
+    add_to_manager(hass, entry)
+    ar.async_get(hass).async_delete("living_room")
+    assert await async_setup_entry(hass, entry)
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device is not None
+    assert device.area_id is None
+    assert entry.runtime_data.remote.area_id == "living_room"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override", ["pantry", None])
+async def test_orphaned_device_keeps_user_area_after_entry_removal(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, override: str | None
+) -> None:
+    """Remove the registry binding, including HA's orphaning step, then re-add."""
+    from homeassistant.helpers import device_registry as dr
+
+    stub_entry_setup(hass, monkeypatch)
+    first = config_entry("first")
+    add_to_manager(hass, first)
+    assert await async_setup_entry(hass, first)
+    registry = dr.async_get(hass)
+    (original,) = dr.async_entries_for_config_entry(registry, first.entry_id)
+    assert original is not None
+    assert original.area_id == "living_room"
+    registry.async_update_device(original.id, area_id=override)
+    assert await async_unload_entry(hass, first)
+    registry.async_clear_config_entry(first.entry_id)
+    del hass.config_entries._entries[first.entry_id]
+    assert registry.async_get(original.id) is None
+
+    second = config_entry("second")
+    add_to_manager(hass, second)
+    assert await async_setup_entry(hass, second)
+    (restored,) = dr.async_entries_for_config_entry(registry, second.entry_id)
+    assert restored is not None
+    assert restored.id == original.id
+    assert restored.area_id == override
+
+
+@pytest.mark.asyncio
 async def test_remote_format_entry_sets_up_with_no_entities(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,

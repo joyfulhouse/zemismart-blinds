@@ -37,12 +37,16 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 @pytest_asyncio.fixture
 async def hass(tmp_path: str) -> AsyncIterator[HomeAssistant]:
     """Run a minimal real Home Assistant core for entity and lifecycle tests."""
+    from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
 
     instance = HomeAssistant(str(tmp_path))
     instance.config_entries = ConfigEntries(instance, {})
     await instance.async_start()
+    await ar.async_load(instance, load_empty=True)
+    for name in ("Living Room", "Kitchen", "Pantry"):
+        ar.async_get(instance).async_create(name)
     dr.async_setup(instance)
     await dr.async_load(instance, load_empty=True)
     await er.async_load(instance, load_empty=True)
