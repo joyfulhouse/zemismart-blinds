@@ -24,20 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removing an area before a new remote finishes setup can cause Home Assistant 2026.12
   to reject the device assignment. Setup now leaves the device unassigned in that case
   and keeps the configured bridge routing area. Re-adding a removed remote also
-  preserves its restored device area, including an explicitly cleared assignment. (#67)
+  preserves its restored device area, including an explicitly cleared assignment (#67).
 - Group diagnostics now check current member evidence, even if a member stopped separately
   before the group refreshed. Contradictory bridge boots invalidate attribution (#65, #66).
 - Within a routing tier, prefer an online bridge with usable boot information when a peer
   has lost its retained information (#48, #61).
-- Timed moves stop attributing action echoes beyond the wall-clock deadline. STOP and
-  ordinary movement windows retain their existing scheduling allowances (#22, #60).
+- For timed moves, the action echo window is capped at the STOP deadline plus one
+  in-flight repeat and normal timing slack. STOP and ordinary movement windows retain
+  their existing scheduling allowances (#22, #60).
 
 ### Upgrade and rollback
 
 Update the integration in HACS and restart Home Assistant. Existing configuration and bridge
 firmware can stay in place. Position remains an estimate, even when a peer heard the command.
 Motor receipt and physical position remain unverified (#19). To roll back, disable any new
-event-based automations, redownload v0.9.5 in HACS and restart Home Assistant.
+event-based automations, redownload v0.9.5 in HACS and restart Home Assistant. That
+version lacks the area setup fixes above.
 
 ## [0.9.5] - 2026-08-08
 
