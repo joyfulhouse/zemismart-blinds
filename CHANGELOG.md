@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-14
+
+### Fixed
+
+- The HACS release ZIP now includes the complete MIT copyright and permission
+  notice in a root-level `LICENSE` file. CI and release builds verify that file
+  and the integration manifest against the checkout. Runtime behavior is unchanged.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added
