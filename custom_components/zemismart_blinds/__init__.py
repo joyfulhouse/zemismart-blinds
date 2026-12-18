@@ -47,6 +47,7 @@ from .const import (
     MQTT_RX_TOPIC,
     MQTT_STATUS_TOPIC,
     SERVICE_NEW_VIRTUAL_REMOTE,
+    SERVICE_RESET_COMMAND_EVIDENCE,
     SERVICE_SEND_RAW,
 )
 
@@ -354,6 +355,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             CONF_BASE_STOP: f"0x{bases.stop:04x}",
         }
 
+    async def async_reset_command_evidence(_call: ServiceCall) -> None:
+        runtime = cast("DomainRuntime | None", hass.data.get(DOMAIN))
+        if runtime is None or not runtime.initialized:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="no_runtime_loaded",
+            )
+        # Diagnostic bookkeeping only: no MQTT, no RF, no cover state.
+        runtime.hub.command_evidence.reset()
+
     # send_raw can physically operate ANY blind reachable from any bridge:
     # admin-only, like other raw hardware escape hatches.
     async_register_admin_service(
@@ -378,6 +389,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         async_new_virtual_remote,
         schema=vol.Schema({}),
         supports_response=SupportsResponse.ONLY,
+    )
+    # Admin-only like send_raw: discarding the soak window is an operator act.
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_RESET_COMMAND_EVIDENCE,
+        async_reset_command_evidence,
+        schema=vol.Schema({}),
     )
     return True
 

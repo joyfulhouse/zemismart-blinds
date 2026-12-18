@@ -71,7 +71,14 @@ async def test_diagnostics_reports_entry_bridges_covers_and_hub(
     try:
         result = await async_get_config_entry_diagnostics(hass, entry)
 
-        assert set(result) == {"entry", "bridges", "covers", "hub", "air_arbitration"}
+        assert set(result) == {
+            "entry",
+            "bridges",
+            "covers",
+            "hub",
+            "air_arbitration",
+            "command_evidence",
+        }
         assert result["bridges"] == [
             {
                 "bridge_id": "bridge-a",

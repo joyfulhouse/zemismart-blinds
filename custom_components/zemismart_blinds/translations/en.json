@@ -351,6 +351,10 @@
       "name": "Allocate virtual remote",
       "description": "Generate an unused remote identity with a complete synthesized calibration. The response's prefix, remote ID, and UP base go straight into the manual add-integration flow; pair the motor by sending OPEN while it is in its RF pairing mode."
     },
+    "reset_command_evidence": {
+      "name": "Reset command evidence",
+      "description": "Start a new command-evidence window for a soak or bench run. Clears the per-command handoff, summary and peer-observation records shown in the diagnostics download. Sends nothing to any bridge or blind."
+    },
     "reanchor": {
       "name": "Re-anchor position",
       "description": "Drive a cover (or group) to a hard endpoint and re-anchor its position estimate there. Explicit recovery only: use it after a heard STOP or a restart has left the position untrustworthy or unknown.",

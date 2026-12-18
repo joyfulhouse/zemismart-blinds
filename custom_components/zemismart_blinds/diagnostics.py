@@ -224,4 +224,8 @@ async def async_get_config_entry_diagnostics[RuntimeT](
             "bridge_listeners": len(hub.bridge_listeners),
         },
         "air_arbitration": hub.air_shadow_stats(),
+        # #19 soak/bench evidence: one record per published command in the
+        # current window, plus counts that survive the bounded list. Remote
+        # labels share this dump's pseudonyms with the covers section.
+        "command_evidence": hub.command_evidence.export(pseudonyms.of),
     }
