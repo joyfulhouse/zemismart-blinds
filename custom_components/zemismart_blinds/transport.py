@@ -2488,13 +2488,15 @@ class ZemismartHub:
             bridge.area_id,
         )
         try:
-            await self._ordered_publish(
-                command,
-                f"{MQTT_ROOT}/{bridge.bridge_id}/tx",
-                bridge.bridge_id,
-                command_id,
-            )
             try:
+                # A record exists only once the final publish boundary allocated
+                # it, so a failure before that point annotates nothing.
+                await self._ordered_publish(
+                    command,
+                    f"{MQTT_ROOT}/{bridge.bridge_id}/tx",
+                    bridge.bridge_id,
+                    command_id,
+                )
                 status = await self._await_status(pending.admission, command_id)
                 self.command_evidence.record_lifecycle(bridge.bridge_id, command_id, "accepted")
                 started = await self._await_started(pending.started, command_id)

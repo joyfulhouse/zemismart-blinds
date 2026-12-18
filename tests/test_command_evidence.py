@@ -343,3 +343,30 @@ async def test_reset_service_starts_a_new_window_without_mqtt(
 
     assert _counts(runtime.hub.command_evidence.export(str))["published"] == 0
     assert published == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_broker_publish_is_not_left_awaiting_status() -> None:
+    """The record exists at the publish boundary, so a broker error still classifies it."""
+
+    async def publish(_topic: str, _payload: str) -> None:
+        msg = "broker unavailable"
+        raise ConnectionError(msg)
+
+    registry = BridgeRegistry()
+    registry.update_info(BRIDGE, {**INFO, "default": True})
+    registry.update_availability(BRIDGE, "online")
+    hub = ZemismartHub(registry, publish, command_id_factory=lambda: "broker")
+    try:
+        with pytest.raises(OSError, match="broker unavailable"):
+            await hub.async_send_raw(BRIDGE, _raw_frame(), 1)
+        section = hub.command_evidence.export(str)
+        counts = section["counts"]
+        assert isinstance(counts, dict)
+        assert counts["awaiting_status"] == 0
+        assert counts["not_handed_off"] == 1
+        commands = section["commands"]
+        assert isinstance(commands, list)
+        assert commands[0]["lifecycle"] == "error"
+    finally:
+        hub.close()
