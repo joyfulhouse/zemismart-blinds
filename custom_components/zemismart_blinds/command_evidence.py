@@ -85,6 +85,10 @@ class _Record:
     stop_after_ms: int | None
     summary_capable: bool
     lifecycle: Lifecycle = "published"
+    # The bridge scheduled this command (`accepted`, or displaced after
+    # scheduling), so a capable bridge owes a terminal summary even if
+    # `started` never arrived.
+    scheduled: bool = False
     summary: dict[str, object] | None = None
     peer: dict[str, object] = field(default_factory=lambda: {"status": "unavailable"})
 
@@ -112,11 +116,12 @@ def _summary_status(record: _Record, *, settled: bool) -> str:
     if record.summary is not None:
         complete = record.summary.get("evidence") == "handoffs_complete"
         return "handoffs_complete" if complete else "truncated"
-    if record.lifecycle in _NO_HANDOFF_REPORTED:
-        # A rejected or never-started command owes no summary; only a reported
-        # handoff (or a command still in flight) can lose one.
+    if record.lifecycle in _NO_HANDOFF_REPORTED and not record.scheduled:
+        # Rejected, never acknowledged or never published: the bridge did not
+        # schedule the command, so it owes no summary.
         return "not_expected"
-    return "missing" if settled and record.lifecycle == "handoff" else "pending"
+    owed = record.lifecycle in _NO_HANDOFF_REPORTED or record.lifecycle == "handoff"
+    return "missing" if settled and owed else "pending"
 
 
 def _classify(record: _Record, *, settled: bool) -> list[str]:
@@ -218,6 +223,8 @@ class CommandEvidenceLog:
         record = self._records.get((bridge, command_id))
         if record is None or record.lifecycle == "handoff":
             return
+        if lifecycle in ("accepted", "displaced"):
+            record.scheduled = True
         record.lifecycle = lifecycle
 
     def record_summary(self, bridge: str, command_id: str, summary: Mapping[str, object]) -> None:

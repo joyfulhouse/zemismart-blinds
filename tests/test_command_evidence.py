@@ -110,6 +110,31 @@ def test_counts_name_handoffs_without_heard_corroboration() -> None:
     assert settled["pending"] == 0
 
 
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        (("rejected",), "not_expected"),
+        (("ack_timeout",), "not_expected"),
+        (("error",), "not_expected"),
+        (("accepted", "start_timeout"), "missing"),
+        (("accepted", "cancelled"), "missing"),
+        (("displaced",), "missing"),
+    ],
+)
+def test_a_scheduled_command_still_owes_its_summary(steps: tuple[str, ...], expected: str) -> None:
+    """Only a command the bridge never scheduled is excused from a terminal summary."""
+    clocks = SteppableClocks()
+    log = _log(clocks)
+    _publish(log, "cmd")
+    for step in steps:
+        log.record_lifecycle("bridge-a", "cmd", step)  # type: ignore[arg-type]
+    before = _counts(log.export(str))
+    assert before["no_handoff_reported"] == 1
+    assert before["tx_summary"]["pending" if expected == "missing" else expected] == 1
+    clocks.advance(SETTLE_SECONDS)
+    assert _counts(log.export(str))["tx_summary"][expected] == 1
+
+
 def test_a_late_summary_shows_a_handoff_the_lifecycle_never_reported() -> None:
     """A start timeout is HA giving up, not proof the bridge did nothing."""
     log = _log(SteppableClocks())
