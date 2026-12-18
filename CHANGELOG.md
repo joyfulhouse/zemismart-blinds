@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2-beta.1] - 2026-12-18
+
+### Added
+
+- The diagnostics download has a new `command_evidence` section for soaks and bench runs
+  (#19). For each published command, it lists the bridge's handoff, its `tx_summary`, peer
+  observations and coprocessor completion (still `unknown`). It also counts the whole window:
+  handoffs no peer heard, handoffs with no corroboration at all, commands not handed off and
+  missing summaries. Totals are given per bridge as well. A record keeps the evidence it
+  received even after the transmitting bridge reboots. Remote identities are replaced by
+  dump-local labels.
+- The admin-only `zemismart_blinds.reset_command_evidence` service starts a new evidence window.
+  It sends nothing to any bridge.
+- [docs/command-evidence-soak.md](docs/command-evidence-soak.md) describes the two-board soak,
+  the operator observation run and the A0 bench, and what to attach to #19.
+
+The evidence is observation only. It never retries, reroutes or changes repeats.
+`position_confidence` and the time model are unchanged, and nothing in the export proves that a
+motor received a command.
+
 ## [0.10.1] - 2026-12-14
 
 ### Fixed
