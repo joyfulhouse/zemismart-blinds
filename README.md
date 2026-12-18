@@ -231,7 +231,7 @@ truncated summary triggers another command.
 To collect evidence over a soak or bench run, use the download's `command_evidence` section. It
 lists recent commands with their handoff, summary, peer observation and coprocessor completion,
 and counts the whole window. That includes `handoff_without_peer_observation` and
-`not_handed_off`. To start a fresh window, call the admin-only
+`no_handoff_reported`. To start a fresh window, call the admin-only
 `zemismart_blinds.reset_command_evidence`, which sends nothing to any bridge. For the procedure,
 see [docs/command-evidence-soak.md](docs/command-evidence-soak.md).
 

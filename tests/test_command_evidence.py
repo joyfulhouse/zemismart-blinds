@@ -54,7 +54,7 @@ def _publish(log: CommandEvidenceLog, command: str, **overrides: Any) -> None:
         "remote_key": "a1b2c3:42",
         "channels": (1,),
         "kind": "movement",
-        "timed": False,
+        "stop_after_ms": None,
         "summary_capable": True,
         "peer": _NOT_OBSERVED,
     }
@@ -87,7 +87,7 @@ def test_counts_name_handoffs_without_heard_corroboration() -> None:
     counts = _counts(log.export(str))
     assert counts["published"] == 5
     assert counts["handoff_reported"] == 3
-    assert counts["not_handed_off"] == 1
+    assert counts["no_handoff_reported"] == 1
     assert counts["awaiting_status"] == 1
     assert counts["handoff_without_peer_observation"] == 2
     assert counts["handoff_without_any_corroboration"] == 1
@@ -95,14 +95,54 @@ def test_counts_name_handoffs_without_heard_corroboration() -> None:
         "handoffs_complete": 1,
         "truncated": 0,
         "missing": 0,
-        "pending": 3,
+        "pending": 2,
+        # A rejected command owes no summary, so it can never count as lost.
+        "not_expected": 1,
         "unsupported": 1,
     }
     assert counts["peer_observation"] == {"observed": 1, "not_observed": 3, "unavailable": 1}
     assert counts["coprocessor_completion"] == {"unknown": 5}
 
     clocks.advance(SETTLE_SECONDS)
-    assert _counts(log.export(str))["tx_summary"]["missing"] == 3
+    settled = _counts(log.export(str))["tx_summary"]
+    assert settled["missing"] == 2
+    assert settled["not_expected"] == 1
+    assert settled["pending"] == 0
+
+
+def test_a_late_summary_shows_a_handoff_the_lifecycle_never_reported() -> None:
+    """A start timeout is HA giving up, not proof the bridge did nothing."""
+    log = _log(SteppableClocks())
+    _publish(log, "late")
+    log.record_lifecycle("bridge-a", "late", "accepted")
+    log.record_lifecycle("bridge-a", "late", "start_timeout")
+    log.record_summary(
+        "bridge-a",
+        "late",
+        {"evidence": "handoffs_complete", "action_handoffs": 3, "stop_handoffs": 0},
+    )
+    counts = _counts(log.export(str))
+    assert counts["no_handoff_reported"] == 0
+    assert counts["handoff_reported"] == 0
+    assert counts["handoff_from_summary_only"] == 1
+    assert counts["tx_summary"]["handoffs_complete"] == 1
+    assert counts["handoff_without_peer_observation"] == 1
+    assert counts["handoff_without_any_corroboration"] == 0
+
+
+def test_a_timed_command_waits_for_its_stop_deadline_before_missing() -> None:
+    """The STOP train ends at the deadline, so the summary cannot be overdue before it."""
+    clocks = SteppableClocks()
+    log = _log(clocks)
+    _publish(log, "timed", stop_after_ms=600_000)
+    log.record_lifecycle("bridge-a", "timed", "handoff")
+    clocks.advance(SETTLE_SECONDS + 1)
+    export = log.export(str)
+    commands = export["commands"]
+    assert isinstance(commands, list) and commands[0]["timed"] is True
+    assert _counts(export)["tx_summary"]["pending"] == 1
+    clocks.advance(600)
+    assert _counts(log.export(str))["tx_summary"]["missing"] == 1
 
 
 def test_evidence_is_first_wins_and_never_downgraded() -> None:
@@ -149,12 +189,21 @@ def test_evicted_records_still_count_toward_the_window() -> None:
     counts = _counts(export)
     assert counts["published"] == total
     assert counts["handoff_without_peer_observation"] == total
-    # Evicted records can never receive a summary any more: they count as missing.
-    assert counts["tx_summary"]["missing"] == 10
-    assert counts["tx_summary"]["pending"] == MAX_RECORDS
+    # Evicted inside their settle time, they are folded as pending, not lost.
+    assert counts["tx_summary"]["missing"] == 0
+    assert counts["tx_summary"]["pending"] == total
     by_bridge = export["by_bridge"]
     assert isinstance(by_bridge, dict)
     assert by_bridge["bridge-a"]["published"] + by_bridge["bridge-b"]["published"] == total
+
+    clocks.advance(SETTLE_SECONDS)
+    for index in range(10):
+        _publish(log, f"late{index}")
+        log.record_lifecycle("bridge-a", f"late{index}", "handoff")
+    # Settled records evicted now can never receive a summary: they are missing.
+    late = _counts(log.export(str))["tx_summary"]
+    assert late["missing"] == MAX_RECORDS
+    assert late["pending"] == 20
 
     clocks.advance(30)
     log.reset()
@@ -254,7 +303,12 @@ async def test_wire_evidence_survives_a_reboot_and_never_drives_rf(hass: HomeAss
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "lifecycle"),
-    [("rejected", "rejected"), (None, "ack_timeout"), ("accepted", "start_timeout")],
+    [
+        ("rejected", "rejected"),
+        (None, "ack_timeout"),
+        ("accepted", "start_timeout"),
+        ("displaced", "displaced"),
+    ],
 )
 async def test_published_commands_that_never_hand_off_are_counted(
     status: str | None, lifecycle: str
@@ -284,7 +338,7 @@ async def test_published_commands_that_never_hand_off_are_counted(
         section = hub.command_evidence.export(str)
         counts = section["counts"]
         assert isinstance(counts, dict)
-        assert counts["not_handed_off"] == 1
+        assert counts["no_handoff_reported"] == 1
         assert counts["handoff_reported"] == 0
         commands = section["commands"]
         assert isinstance(commands, list)
@@ -364,7 +418,7 @@ async def test_a_failed_broker_publish_is_not_left_awaiting_status() -> None:
         counts = section["counts"]
         assert isinstance(counts, dict)
         assert counts["awaiting_status"] == 0
-        assert counts["not_handed_off"] == 1
+        assert counts["no_handoff_reported"] == 1
         commands = section["commands"]
         assert isinstance(commands, list)
         assert commands[0]["lifecycle"] == "error"

@@ -38,14 +38,18 @@ Each entry in `commands` has these fields:
 - `lifecycle`:
   - `handoff`: the bridge reported `started`.
   - `accepted`: admission only.
-  - `rejected`, `ack_timeout`, `start_timeout`, `cancelled`, `error`: published, but no
-    handoff was reported.
+  - `rejected`, `ack_timeout`, `start_timeout`, `displaced`, `cancelled`, `error`: published,
+    but Home Assistant stopped waiting before a `started` status arrived. This does not prove
+    the bridge never sent the command; a later summary can still show handoffs.
   - `published`: still waiting for a status.
 - `tx_summary_status`:
   - `handoffs_complete`: a conserved, untruncated summary.
   - `truncated`: a summary that reports an interruption.
-  - `pending`: no summary yet, and the command is younger than `settle_seconds` (120 s).
-  - `missing`: none arrived although the bridge advertised support.
+  - `pending`: no summary yet. The command is still in flight, or it is younger than
+    `settle_seconds` (120 s) plus its own STOP deadline when it is timed.
+  - `missing`: a reported handoff got no summary within that time, although the bridge
+    advertised support.
+  - `not_expected`: no handoff was reported and no summary arrived. The bridge owes none.
   - `unsupported`: the bridge did not advertise support when the command was published.
 - `tx_summary`: the accepted summary counts, or `{"evidence": "unknown"}`.
 - `peer_observation`: `observed` (with the hearing bridges), `not_observed` (with the number of
@@ -63,8 +67,11 @@ The counts that matter most for #19:
   matching frame.
 - `handoff_without_any_corroboration`: a handoff with neither a peer observation nor a complete
   summary.
-- `not_handed_off`: published, but rejected or timed out before `started`.
-- `tx_summary.missing`: summaries lost or never sent by a capable bridge.
+- `no_handoff_reported`: published, but rejected, displaced or timed out before `started`,
+  and no summary showed a handoff either.
+- `handoff_from_summary_only`: no `started` arrived in time, but the bridge's summary reports
+  handoffs. Both handoff counts above include these commands.
+- `tx_summary.missing`: a capable bridge reported a handoff and its summary never arrived.
 
 None of these counts means a motor failed. A peer can miss a frame the motor decoded, and a peer
 can hear a frame the motor ignored. Only your physical observation, or an independent position
@@ -91,11 +98,13 @@ This clears the records and counts and starts a new window. It sends nothing to 
 4. Let normal automations run for at least two nights. Include a Wi-Fi or MQTT reconnect and,
    if practical, an OTA update on each board.
 5. Download diagnostics and attach the file to #19. Report from `by_bridge` for each board:
-   `published`, `handoff_reported`, `not_handed_off`, `tx_summary.handoffs_complete`,
+   `published`, `handoff_reported`, `handoff_from_summary_only`, `no_handoff_reported`,
+   `tx_summary.handoffs_complete`,
    `tx_summary.truncated`, `tx_summary.missing` and `handoff_without_peer_observation`.
 
 If more than 256 commands ran, the per-command list keeps only the newest. The counts still
-cover the whole window. Evicted commands that never received a summary count as `missing`.
+cover the whole window. A command evicted after its settle time without a summary counts as
+`missing`; one evicted sooner stays `pending`.
 
 ## Operator observation run
 

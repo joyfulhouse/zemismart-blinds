@@ -30,7 +30,8 @@ if TYPE_CHECKING:
 
 MAX_RECORDS: Final = 256
 # A bridge publishes its terminal summary after the last copy, including a
-# timed command's STOP train. Until then a missing summary is still pending.
+# timed command's STOP train. A record waits this long after publication, plus
+# its own STOP deadline, before a summary that never came counts as missing.
 SETTLE_SECONDS: Final = 120.0
 SCHEMA_VERSION: Final = 1
 
@@ -41,21 +42,26 @@ type Lifecycle = Literal[
     "rejected",
     "ack_timeout",
     "start_timeout",
+    "displaced",
     "cancelled",
     "error",
 ]
-_NOT_HANDED_OFF: Final = frozenset(
-    {"rejected", "ack_timeout", "start_timeout", "cancelled", "error"}
+# Home Assistant stopped waiting without a `started` status. That is not proof
+# the bridge never handed the command off: a late summary can still show it.
+_NO_HANDOFF_REPORTED: Final = frozenset(
+    {"rejected", "ack_timeout", "start_timeout", "displaced", "cancelled", "error"}
 )
 _COUNT_KEYS: Final = (
     "published",
     "handoff_reported",
-    "not_handed_off",
+    "handoff_from_summary_only",
+    "no_handoff_reported",
     "awaiting_status",
     "tx_summary.handoffs_complete",
     "tx_summary.truncated",
     "tx_summary.missing",
     "tx_summary.pending",
+    "tx_summary.not_expected",
     "tx_summary.unsupported",
     "peer_observation.observed",
     "peer_observation.not_observed",
@@ -76,11 +82,27 @@ class _Record:
     remote_key: str | None
     channels: tuple[int, ...]
     kind: str
-    timed: bool
+    stop_after_ms: int | None
     summary_capable: bool
     lifecycle: Lifecycle = "published"
     summary: dict[str, object] | None = None
     peer: dict[str, object] = field(default_factory=lambda: {"status": "unavailable"})
+
+    @property
+    def settle_seconds(self) -> float:
+        """Allow a timed command's STOP deadline before a summary is overdue."""
+        return SETTLE_SECONDS + (self.stop_after_ms or 0) / 1_000
+
+
+def _summary_handoffs(record: _Record) -> int:
+    """Count the UART handoffs an accepted summary reports, in every phase."""
+    if record.summary is None:
+        return 0
+    return sum(
+        value
+        for phase in ("action", "trailer", "stop")
+        if type(value := record.summary.get(f"{phase}_handoffs")) is int
+    )
 
 
 def _summary_status(record: _Record, *, settled: bool) -> str:
@@ -90,7 +112,11 @@ def _summary_status(record: _Record, *, settled: bool) -> str:
     if record.summary is not None:
         complete = record.summary.get("evidence") == "handoffs_complete"
         return "handoffs_complete" if complete else "truncated"
-    return "missing" if settled else "pending"
+    if record.lifecycle in _NO_HANDOFF_REPORTED:
+        # A rejected or never-started command owes no summary; only a reported
+        # handoff (or a command still in flight) can lose one.
+        return "not_expected"
+    return "missing" if settled and record.lifecycle == "handoff" else "pending"
 
 
 def _classify(record: _Record, *, settled: bool) -> list[str]:
@@ -102,14 +128,18 @@ def _classify(record: _Record, *, settled: bool) -> list[str]:
     keys.append(f"peer_observation.{peer}")
     if record.lifecycle == "handoff":
         keys.append("handoff_reported")
-        if peer != "observed":
-            keys.append("handoff_without_peer_observation")
-            if summary != "handoffs_complete":
-                keys.append("handoff_without_any_corroboration")
-    elif record.lifecycle in _NOT_HANDED_OFF:
-        keys.append("not_handed_off")
+    elif _summary_handoffs(record):
+        keys.append("handoff_from_summary_only")
+    elif record.lifecycle in _NO_HANDOFF_REPORTED:
+        keys.append("no_handoff_reported")
+        return keys
     else:
         keys.append("awaiting_status")
+        return keys
+    if peer != "observed":
+        keys.append("handoff_without_peer_observation")
+        if summary != "handoffs_complete":
+            keys.append("handoff_without_any_corroboration")
     return keys
 
 
@@ -153,7 +183,7 @@ class CommandEvidenceLog:
         remote_key: str | None,
         channels: tuple[int, ...],
         kind: str,
-        timed: bool,
+        stop_after_ms: int | None,
         summary_capable: bool,
         peer: Mapping[str, object],
     ) -> None:
@@ -170,14 +200,17 @@ class CommandEvidenceLog:
             remote_key=remote_key,
             channels=channels,
             kind=kind,
-            timed=timed,
+            stop_after_ms=stop_after_ms,
             summary_capable=summary_capable,
             peer=dict(peer),
         )
         while len(self._records) > MAX_RECORDS:
             oldest = self._records.pop(next(iter(self._records)))
             counts = self._folded.setdefault(oldest.bridge, {})
-            for count_key in _classify(oldest, settled=True):
+            # No later summary can reach an evicted record, but one still inside
+            # its settle time is reported as pending rather than lost.
+            age = self._monotonic_now() - oldest.published_monotonic
+            for count_key in _classify(oldest, settled=age >= oldest.settle_seconds):
                 counts[count_key] = counts.get(count_key, 0) + 1
 
     def record_lifecycle(self, bridge: str, command_id: str, lifecycle: Lifecycle) -> None:
@@ -221,7 +254,7 @@ class CommandEvidenceLog:
         commands: list[dict[str, object]] = []
         for record in self._records.values():
             age = max(0.0, now_monotonic - record.published_monotonic)
-            settled = age >= SETTLE_SECONDS
+            settled = age >= record.settle_seconds
             counts = by_bridge.setdefault(record.bridge, {})
             for count_key in _classify(record, settled=settled):
                 counts[count_key] = counts.get(count_key, 0) + 1
@@ -237,7 +270,7 @@ class CommandEvidenceLog:
                     ),
                     "channels": list(record.channels),
                     "kind": record.kind,
-                    "timed": record.timed,
+                    "timed": record.stop_after_ms is not None,
                     "lifecycle": record.lifecycle,
                     "tx_summary_status": _summary_status(record, settled=settled),
                     "tx_summary": (

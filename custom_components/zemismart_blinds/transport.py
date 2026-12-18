@@ -324,6 +324,8 @@ def _evidence_failure(exc: BaseException) -> Lifecycle:
         return "ack_timeout"
     if isinstance(exc, CommandStartedTimeoutError):
         return "start_timeout"
+    if isinstance(exc, CommandDisplacedError):
+        return "displaced"
     if isinstance(exc, asyncio.CancelledError):
         return "cancelled"
     return "error"
@@ -2370,7 +2372,7 @@ class ZemismartHub:
             remote_key=command.remote.key if command.remote is not None else None,
             channels=tuple(sorted(command.channels)),
             kind="stop" if command.is_stop else "movement" if command.is_movement else "other",
-            timed=command.stop_after_ms is not None,
+            stop_after_ms=command.stop_after_ms,
             summary_capable=self.registry.summary_boot(bridge_id) == boot,
             peer=self.peer_observations.diagnostics(bridge_id, boot, command_id),
         )
