@@ -35,6 +35,7 @@ from .codec import (
 from .codec import (
     validate_channels as validate_channels,
 )
+from .command_evidence import CommandEvidenceLog, Lifecycle
 from .config_models import (
     _COERCION_ERRORS as _COERCION_ERRORS,
 )
@@ -315,6 +316,21 @@ class CommandDisplacedError(RuntimeError):
     """
 
 
+def _evidence_failure(exc: BaseException) -> Lifecycle:
+    """Name why a published command never reported its first handoff."""
+    if isinstance(exc, CommandRejectedError):
+        return "rejected"
+    if isinstance(exc, CommandAckTimeoutError):
+        return "ack_timeout"
+    if isinstance(exc, CommandStartedTimeoutError):
+        return "start_timeout"
+    if isinstance(exc, CommandDisplacedError):
+        return "displaced"
+    if isinstance(exc, asyncio.CancelledError):
+        return "cancelled"
+    return "error"
+
+
 def _cancel_waiters(commands: Iterable[_QueuedCommand]) -> None:
     """Cancel every caller still awaiting these commands, on final teardown."""
     for command in commands:
@@ -544,6 +560,7 @@ class ZemismartHub:
         self.registry = registry
         self.tx_summaries = TxSummaries(registry)
         self.peer_observations = PeerObservations(registry)
+        self.command_evidence = CommandEvidenceLog(now, monotonic_now)
         self._publisher = publisher
         self._ack_timeout = ack_timeout
         self._started_timeout = started_timeout
@@ -571,7 +588,7 @@ class ZemismartHub:
             resolve_bases=self._resolve_remote_bases,
             dispatch=self._dispatch_heard,
             on_emission_proof=self._record_emission_proof,
-            on_peer_match=self.peer_observations.observe,
+            on_peer_match=self._record_peer_match,
             monotonic_now=self._monotonic_now,
         )
         self._pending: dict[tuple[str, str], _PendingStatuses] = {}
@@ -1082,7 +1099,14 @@ class ZemismartHub:
         if not isinstance(command_id, str) or not command_id or not isinstance(raw_status, str):
             return False
         if raw_status == "tx_summary":
-            return self.tx_summaries.observe(bridge_id, command_id, decoded)
+            if not self.tx_summaries.observe(bridge_id, command_id, decoded):
+                return False
+            self.command_evidence.record_summary(
+                bridge_id,
+                command_id,
+                self.tx_summaries.diagnostics(bridge_id, decoded.get("boot"), command_id),
+            )
+            return True
         if raw_status not in {"accepted", "rejected", "started", "displaced", "disarmed"}:
             return False
         if raw_status == "disarmed":
@@ -2330,7 +2354,41 @@ class ZemismartHub:
             self.tx_summaries.expect((bridge_id, boot, command_id), body)
             if command.ledger_registered:
                 self.peer_observations.expect(bridge_id, boot, command_id)
+            self._record_evidence_publish(command, bridge_id, boot, command_id)
         await self._publisher(topic, payload)
+
+    def _record_evidence_publish(
+        self,
+        command: _QueuedCommand,
+        bridge_id: str,
+        boot: int,
+        command_id: str,
+    ) -> None:
+        """Snapshot what this command can be corroborated by, at publish time."""
+        self.command_evidence.record_publish(
+            bridge=bridge_id,
+            boot=boot,
+            command_id=command_id,
+            remote_key=command.remote.key if command.remote is not None else None,
+            channels=tuple(sorted(command.channels)),
+            kind="stop" if command.is_stop else "movement" if command.is_movement else "other",
+            stop_after_ms=command.stop_after_ms,
+            summary_capable=self.registry.summary_boot(bridge_id) == boot,
+            peer=self.peer_observations.diagnostics(bridge_id, boot, command_id),
+        )
+
+    def _record_peer_match(
+        self, bridge: str, command: str, peer: str, boot: int, button: str
+    ) -> None:
+        """Feed a peer match to the per-command store, then copy it to the soak log."""
+        self.peer_observations.observe(bridge, command, peer, boot, button)
+        published_boot = self.command_evidence.boot_of(bridge, command)
+        if published_boot is not None:
+            self.command_evidence.record_peer(
+                bridge,
+                command,
+                self.peer_observations.diagnostics(bridge, published_boot, command),
+            )
 
     def _air_bridge_boot(self, bridge_id: str) -> int | None:
         """Return the selected bridge's current strict boot snapshot."""
@@ -2432,14 +2490,24 @@ class ZemismartHub:
             bridge.area_id,
         )
         try:
-            await self._ordered_publish(
-                command,
-                f"{MQTT_ROOT}/{bridge.bridge_id}/tx",
-                bridge.bridge_id,
-                command_id,
-            )
-            status = await self._await_status(pending.admission, command_id)
-            started = await self._await_started(pending.started, command_id)
+            try:
+                # A record exists only once the final publish boundary allocated
+                # it, so a failure before that point annotates nothing.
+                await self._ordered_publish(
+                    command,
+                    f"{MQTT_ROOT}/{bridge.bridge_id}/tx",
+                    bridge.bridge_id,
+                    command_id,
+                )
+                status = await self._await_status(pending.admission, command_id)
+                self.command_evidence.record_lifecycle(bridge.bridge_id, command_id, "accepted")
+                started = await self._await_started(pending.started, command_id)
+            except BaseException as exc:
+                self.command_evidence.record_lifecycle(
+                    bridge.bridge_id, command_id, _evidence_failure(exc)
+                )
+                raise
+            self.command_evidence.record_lifecycle(bridge.bridge_id, command_id, "handoff")
             if command.ledger_registered:
                 self._ledger.confirm(command_id, started.started_at_monotonic)
                 ledger_confirmed = True
@@ -2788,6 +2856,7 @@ class ZemismartHub:
         self._pending.clear()
         self.tx_summaries.clear()
         self.peer_observations.clear()
+        self.command_evidence.reset()
         self.displaced_listeners.clear()
         self.emission_proof_listeners.clear()
         self.bridge_listeners.clear()

@@ -91,6 +91,7 @@ MQTT_RX_FIELD_BOOT: Final = "boot"
 SERVICE_SEND_RAW: Final = "send_raw"
 SERVICE_NEW_VIRTUAL_REMOTE: Final = "new_virtual_remote"
 SERVICE_REANCHOR: Final = "reanchor"
+SERVICE_RESET_COMMAND_EVIDENCE: Final = "reset_command_evidence"
 
 ATTR_BRIDGE: Final = "bridge"
 ATTR_RAW: Final = "raw"

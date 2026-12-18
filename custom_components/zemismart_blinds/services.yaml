@@ -39,6 +39,13 @@ new_virtual_remote:
     add-integration flow; pair the motor by sending OPEN while it is in its
     RF pairing mode.
 
+reset_command_evidence:
+  name: Reset command evidence
+  description: >-
+    Start a new command-evidence window for a soak or bench run. Clears the
+    per-command handoff, summary and peer-observation records shown in the
+    diagnostics download. Sends nothing to any bridge or blind.
+
 reanchor:
   name: Re-anchor position
   description: >-

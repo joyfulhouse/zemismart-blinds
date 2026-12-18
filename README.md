@@ -228,6 +228,13 @@ radio completion report. Separately, `last_command_peer_observation` in the down
 Peer observations do not require terminal-summary support. Neither a missing observation nor a
 truncated summary triggers another command.
 
+To collect evidence over a soak or bench run, use the download's `command_evidence` section. It
+lists recent commands with their handoff, summary, peer observation and coprocessor completion,
+and counts the whole window. That includes `handoff_without_peer_observation` and
+`no_handoff_reported`. To start a fresh window, call the admin-only
+`zemismart_blinds.reset_command_evidence`, which sends nothing to any bridge. For the procedure,
+see [docs/command-evidence-soak.md](docs/command-evidence-soak.md).
+
 ## Reacting to a remote press
 
 With live state sync, `zemismart_blinds_heard_press` fires once per matching entity for each
