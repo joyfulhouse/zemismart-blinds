@@ -51,8 +51,7 @@ Each entry in `commands` has these fields:
     time. A summary is owed once the bridge reported a handoff, or once it accepted or
     displaced the command, even if `started` never arrived.
   - `not_expected`: the bridge never scheduled the command (rejected, unacknowledged or
-    never published), so it owes no summary. A command the bridge accepted or displaced still
-    owes one even without `started`, and counts as `missing` once settled.
+    never published), so it owes no summary.
   - `unsupported`: the bridge did not advertise support when the command was published.
 - `tx_summary`: the accepted summary counts, or `{"evidence": "unknown"}`.
 - `peer_observation`: `observed` (with the hearing bridges), `not_observed` (with the number of
@@ -70,12 +69,14 @@ The counts that matter most for #19:
   matching frame.
 - `handoff_without_any_corroboration`: a handoff with neither a peer observation nor a complete
   summary.
-- `no_handoff_reported`: published, but rejected, displaced or timed out before `started`,
-  and no summary showed a handoff either.
+- `no_handoff_reported`: published, but the lifecycle ended as `rejected`, `ack_timeout`,
+  `start_timeout`, `displaced`, `cancelled` or `error` before `started`, and no summary showed a
+  handoff either.
 - `handoff_from_summary_only`: no `started` arrived in time, but the bridge's summary reports
   handoffs. Both handoff counts above include these commands.
-- `tx_summary.missing`: a capable bridge accepted or handed off the command and its summary
-  never arrived.
+- `tx_summary.missing`: commands whose `tx_summary_status` is `missing`. A capable bridge
+  reported a handoff, or accepted or displaced the command, and its summary never arrived
+  within the settle time.
 
 None of these counts means a motor failed. A peer can miss a frame the motor decoded, and a peer
 can hear a frame the motor ignored. Only your physical observation, or an independent position
