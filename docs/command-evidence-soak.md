@@ -50,8 +50,10 @@ Each entry in `commands` has these fields:
   - `missing`: the bridge advertised support and owed a summary, but none arrived within that
     time. A summary is owed once the bridge reported a handoff, or once it accepted or
     displaced the command, even if `started` never arrived.
-  - `not_expected`: the bridge never scheduled the command (rejected, unacknowledged or
-    never published), so it owes no summary.
+  - `not_expected`: Home Assistant saw no sign that the bridge scheduled the command: it was
+    rejected, no admission ack arrived, or it was cancelled or failed before admission. So no
+    summary is counted as owed. A lost admission ack lands here too, even if the bridge did
+    schedule the command, as the `lifecycle` note above allows.
   - `unsupported`: the bridge did not advertise support when the command was published.
 - `tx_summary`: the accepted summary counts, or `{"evidence": "unknown"}`.
 - `peer_observation`: `observed` (with the hearing bridges), `not_observed` (with the number of
@@ -72,11 +74,13 @@ The counts that matter most for #19:
 - `no_handoff_reported`: published, but the lifecycle ended as `rejected`, `ack_timeout`,
   `start_timeout`, `displaced`, `cancelled` or `error` before `started`, and no summary showed a
   handoff either.
-- `handoff_from_summary_only`: no `started` arrived in time, but the bridge's summary reports
-  handoffs. Both handoff counts above include these commands.
+- `handoff_from_summary_only`: no `started` was reported, whether the command is still awaiting
+  a status or Home Assistant gave up on it, but the bridge's summary reports handoffs. Both
+  handoff counts above include these commands.
 - `tx_summary.missing`: commands whose `tx_summary_status` is `missing`. A capable bridge
   reported a handoff, or accepted or displaced the command, and its summary never arrived
-  within the settle time.
+  within the settle time. Evicted commands are counted but not listed; see the eviction note
+  under the two-board soak.
 
 None of these counts means a motor failed. A peer can miss a frame the motor decoded, and a peer
 can hear a frame the motor ignored. Only your physical observation, or an independent position
