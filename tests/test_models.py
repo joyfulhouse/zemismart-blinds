@@ -4095,7 +4095,25 @@ async def test_contributor_rebuild_runs_before_the_generation_checks(
 
         return wrapper
 
+    # The two callers must land in ONE batch, and eligibility is judged by each
+    # caller's real loop.time() stamp against a 30 ms window. A host that
+    # deschedules the loop (or a GC pause) for longer than that between the two
+    # tasks' first steps queued the second caller as its own command: no batch,
+    # nothing to retire, and the test failed without exercising the order at
+    # all. Stamp both enqueues with the first caller's instant -- "both arrived
+    # at once" is the precondition this test is about, not the window timing.
+    original_enqueue = hub._async_enqueue
+    first_stamp: list[tuple[float, float | None]] = []
+
+    async def enqueue_at_one_instant(command: Any) -> Any:
+        if first_stamp:
+            command.enqueued_at, command.coalesce_deadline = first_stamp[0]
+        else:
+            first_stamp.append((command.enqueued_at, command.coalesce_deadline))
+        return await original_enqueue(command)
+
     monkeypatch.setattr(hub, "_raise_if_air_preempted", retire_contributor_then_preempt)
+    monkeypatch.setattr(hub, "_async_enqueue", enqueue_at_one_instant)
     for name in ("_raise_if_overlap_displaced", "_raise_if_press_displaced"):
         monkeypatch.setattr(hub, name, record(name, getattr(hub, name)))
 

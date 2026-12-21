@@ -3903,9 +3903,50 @@ async def test_group_member_clamped_to_its_limit_re_anchors(
         await entity.async_will_remove_from_hass()
 
 
+async def _persisted_live_partial_move(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    clocks: SteppableClocks,
+) -> dict[str, Any]:
+    """Return the persisted attributes of a live bridge-a partial move 50 -> 80.
+
+    The move is only 6 ms of modeled travel, and HA starts the tracking task
+    eagerly. On real clocks, a host stall of more than 6 ms between the started
+    ack and the model commit let that task finish the move synchronously inside
+    async_set_cover_position, so the captured attributes said "stopped" while
+    the callers restore them as "opening" -- and the restore rightly answered
+    unknown. Frozen steppable clocks keep the move live until the caller
+    advances them, which is what every caller of this setup assumes.
+    """
+    patch_cover_clocks(monkeypatch, clocks)
+    hub: ZemismartHub
+
+    async def publish(topic: str, payload: str) -> None:
+        acknowledge(hub, topic.split("/")[1], json.loads(payload))
+
+    hub = ZemismartHub(online_registry(), publish, **clocks.as_kwargs())
+    original = await attach_cover(hass, hub, config=cover_config(travel=0.02))
+    original._position = 50.0
+    await original.async_set_cover_position(**{ATTR_POSITION: 80})
+    assert original.is_opening
+    attributes = dict(original.extra_state_attributes)
+    attributes[ATTR_CURRENT_POSITION] = original.current_cover_position
+    await original.async_will_remove_from_hass()
+    return attributes
+
+
+async def _complete_live_motion(entity: ZemismartCover, clocks: SteppableClocks) -> None:
+    """Advance steppable time past the live motion's deadline and await its end."""
+    task = entity._motion_task
+    assert task is not None, "no live motion to complete"
+    clocks.set_monotonic(max(clocks.monotonic, entity._motion_deadline_monotonic) + 1.0)
+    await asyncio.wait_for(task, timeout=5.0)
+
+
 @pytest.mark.asyncio
 async def test_partial_move_keeps_the_unverified_anchor_revocable(
     hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A relative move still derives from the questioned restore anchor.
 
@@ -3913,19 +3954,11 @@ async def test_partial_move_keeps_the_unverified_anchor_revocable(
     move, a late offline report from the anchor bridge must still invalidate
     the estimate chain built on it.
     """
-    hub: ZemismartHub
-
-    async def publish(topic: str, payload: str) -> None:
-        acknowledge(hub, topic.split("/")[1], json.loads(payload))
-
-    hub = ZemismartHub(online_registry(), publish)
-    original = await attach_cover(hass, hub, config=cover_config(travel=0.02))
-    original._position = 50.0
-    await original.async_set_cover_position(**{ATTR_POSITION: 80})
-    attributes = dict(original.extra_state_attributes)
-    attributes[ATTR_CURRENT_POSITION] = original.current_cover_position
-    await original.async_will_remove_from_hass()
-    await asyncio.sleep(0.05)
+    # Steppable, not real, time (see _persisted_live_partial_move): the 6 ms
+    # setup move must still be live when its state is captured.
+    clocks = SteppableClocks()
+    attributes = await _persisted_live_partial_move(hass, monkeypatch, clocks)
+    clocks.advance(0.05)  # the persisted deadline expires during the restart
     restored_state = State("cover.living_room_left", "opening", attributes)
 
     class RestoredCover(ZemismartCover):
@@ -3940,7 +3973,7 @@ async def test_partial_move_keeps_the_unverified_anchor_revocable(
         restored_hub_publishes.append(topic)
         acknowledge(restored_hub, topic.split("/")[1], json.loads(payload))
 
-    restored_hub = ZemismartHub(empty_registry, restored_publish)
+    restored_hub = ZemismartHub(empty_registry, restored_publish, **clocks.as_kwargs())
     restored = await attach_cover(
         hass,
         restored_hub,
@@ -3954,7 +3987,7 @@ async def test_partial_move_keeps_the_unverified_anchor_revocable(
         empty_registry.update_availability("bridge-b", "online")
         restored_hub.notify_bridge_change()
         await restored.async_set_cover_position(**{ATTR_POSITION: 60})
-        await asyncio.sleep(0.05)
+        await _complete_live_motion(restored, clocks)
         assert restored.current_cover_position == 60
 
         # The anchor bridge's late offline report still revokes the chain.
@@ -4061,19 +4094,12 @@ async def test_full_travel_interrupted_before_completion_keeps_anchor_revocable(
     offline report from the anchor bridge must still revoke it.
     """
     monkeypatch.setattr(cover_module, "FULL_TRAVEL_MARGIN_SECONDS", 0.01)
-    hub: ZemismartHub
-
-    async def publish(topic: str, payload: str) -> None:
-        acknowledge(hub, topic.split("/")[1], json.loads(payload))
-
-    hub = ZemismartHub(online_registry(), publish)
-    original = await attach_cover(hass, hub, config=cover_config(travel=0.02))
-    original._position = 50.0
-    await original.async_set_cover_position(**{ATTR_POSITION: 80})
-    attributes = dict(original.extra_state_attributes)
-    attributes[ATTR_CURRENT_POSITION] = original.current_cover_position
-    await original.async_will_remove_from_hass()
-    await asyncio.sleep(0.05)  # let the persisted deadline expire
+    # Steppable, not real, time (see _persisted_live_partial_move): the setup
+    # move must be live when captured, and the OPEN must still be running
+    # when the STOP lands, however long the host stalls between the two.
+    clocks = SteppableClocks()
+    attributes = await _persisted_live_partial_move(hass, monkeypatch, clocks)
+    clocks.advance(0.05)  # let the persisted deadline expire
     restored_state = State("cover.living_room_left", "opening", attributes)
 
     class RestoredCover(ZemismartCover):
@@ -4086,7 +4112,7 @@ async def test_full_travel_interrupted_before_completion_keeps_anchor_revocable(
     async def restored_publish(topic: str, payload: str) -> None:
         acknowledge(restored_hub, topic.split("/")[1], json.loads(payload))
 
-    restored_hub = ZemismartHub(empty_registry, restored_publish)
+    restored_hub = ZemismartHub(empty_registry, restored_publish, **clocks.as_kwargs())
     restored = await attach_cover(
         hass,
         restored_hub,
@@ -4103,12 +4129,12 @@ async def test_full_travel_interrupted_before_completion_keeps_anchor_revocable(
         restored_hub.notify_bridge_change()
         assert restored.current_cover_position == 80  # bridge-b online != anchor confirmed
 
-        # Begin a full OPEN (5s travel) and STOP it almost immediately.
-        open_task = asyncio.create_task(restored.async_open_cover())
-        await asyncio.sleep(0.02)
+        # Begin a full OPEN (5s travel) and STOP it almost immediately. The
+        # OPEN returns once its motion is committed, and the steppable clock
+        # stands still, so the travel is provably still running at the STOP.
+        await restored.async_open_cover()
         assert restored.is_opening
         await restored.async_stop_cover()
-        await open_task
 
         # The full travel never completed, so the anchor is still in doubt:
         # the anchor bridge going offline must invalidate the estimate.
@@ -4193,19 +4219,11 @@ async def test_offline_anchor_does_not_cancel_a_running_motion(
     """
     monkeypatch.setattr(cover_module, "FULL_TRAVEL_MARGIN_SECONDS", 0.01)
     monkeypatch.setattr(cover_module, "POSITION_UPDATE_INTERVAL_SECONDS", 0.005)
-    hub: ZemismartHub
-
-    async def publish(topic: str, payload: str) -> None:
-        acknowledge(hub, topic.split("/")[1], json.loads(payload))
-
-    hub = ZemismartHub(online_registry(), publish)
-    original = await attach_cover(hass, hub, config=cover_config(travel=0.02))
-    original._position = 50.0
-    await original.async_set_cover_position(**{ATTR_POSITION: 80})
-    attributes = dict(original.extra_state_attributes)
-    attributes[ATTR_CURRENT_POSITION] = original.current_cover_position
-    await original.async_will_remove_from_hass()
-    await asyncio.sleep(0.05)
+    # Steppable, not real, time (see _persisted_live_partial_move): the 60 ms
+    # OPEN must not elapse before its in-flight assertions run.
+    clocks = SteppableClocks()
+    attributes = await _persisted_live_partial_move(hass, monkeypatch, clocks)
+    clocks.advance(0.05)  # the persisted deadline expires during the restart
     restored_state = State("cover.living_room_left", "opening", attributes)
 
     class RestoredCover(ZemismartCover):
@@ -4218,7 +4236,7 @@ async def test_offline_anchor_does_not_cancel_a_running_motion(
     async def restored_publish(topic: str, payload: str) -> None:
         acknowledge(restored_hub, topic.split("/")[1], json.loads(payload))
 
-    restored_hub = ZemismartHub(empty_registry, restored_publish)
+    restored_hub = ZemismartHub(empty_registry, restored_publish, **clocks.as_kwargs())
     restored = await attach_cover(
         hass, restored_hub, config=cover_config(travel=0.05), cover_type=RestoredCover
     )
@@ -4235,7 +4253,7 @@ async def test_offline_anchor_does_not_cancel_a_running_motion(
         restored_hub.notify_bridge_change()
         assert restored.is_opening  # not cancelled
 
-        await asyncio.sleep(0.1)  # let the full travel complete
+        await _complete_live_motion(restored, clocks)  # let the full travel complete
         assert restored.current_cover_position == 100
         assert not restored.is_opening
     finally:
