@@ -47,8 +47,9 @@ Each entry in `commands` has these fields:
   - `truncated`: a summary that reports an interruption.
   - `pending`: no summary yet. The command is still in flight, or it is younger than
     `settle_seconds` (120 s) plus its own STOP deadline when it is timed.
-  - `missing`: a reported handoff got no summary within that time, although the bridge
-    advertised support.
+  - `missing`: the bridge advertised support and owed a summary, but none arrived within that
+    time. A summary is owed once the bridge reported a handoff, or once it accepted or
+    displaced the command, even if `started` never arrived.
   - `not_expected`: the bridge never scheduled the command (rejected, unacknowledged or
     never published), so it owes no summary. A command the bridge accepted or displaced still
     owes one even without `started`, and counts as `missing` once settled.
@@ -106,8 +107,8 @@ This clears the records and counts and starts a new window. It sends nothing to 
    `tx_summary.truncated`, `tx_summary.missing` and `handoff_without_peer_observation`.
 
 If more than 256 commands ran, the per-command list keeps only the newest. The counts still
-cover the whole window. A command evicted after its settle time without a summary counts as
-`missing`; one evicted sooner stays `pending`.
+cover the whole window. An evicted command that owed a summary and never got one counts as
+`missing` if its settle time had passed, and stays `pending` if it was evicted sooner.
 
 ## Operator observation run
 
