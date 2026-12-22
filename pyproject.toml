@@ -25,6 +25,10 @@ testpaths = ["tests"]
 target-version = "py314"
 line-length = 100
 
+[tool.ruff.format]
+# Ruff 0.17 also formats code blocks in Markdown. The docs keep their hand-aligned examples.
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["ASYNC", "B", "E", "F", "I", "RUF", "SIM", "TC", "UP"]
 ignore = [
