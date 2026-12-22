@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      home-assistant:
+        patterns: ["homeassistant"]
+      python-minor-patch:
+        exclude-patterns: ["homeassistant"]
+        update-types: ["minor", "patch"]
+      python-security:
+        applies-to: "security-updates"
+        patterns: ["*"]
