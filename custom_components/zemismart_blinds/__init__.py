@@ -50,6 +50,7 @@ from .const import (
     SERVICE_RESET_COMMAND_EVIDENCE,
     SERVICE_SEND_RAW,
 )
+from .registry_compat import device_subentry_ids, get_entry_device, unlink_device_subentry
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -553,6 +554,7 @@ def _renormalize_v2_bases(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Migrate entry data: v1 folds cover subentries in, v2 renormalizes bases."""
+    from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
 
     # An explicit ladder, not `!= 1: return True`: a version this code has never
@@ -585,6 +587,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         # Phase B: resumable cleanup driven by the STAGED list, never subentries.
         ent_reg = er.async_get(hass)
+        dev_reg = dr.async_get(hass)
         for row in entry.data[CONF_COVERS]:
             cover_id = row[CONF_COVER_ID]
             for reg_entry in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
@@ -593,6 +596,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         reg_entry.entity_id,
                         config_subentry_id=None,
                     )
+            # Before the removal: since 2026.8 it deletes a device still linked.
+            for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
+                if cover_id in device_subentry_ids(dev_reg, device, entry.entry_id):
+                    unlink_device_subentry(dev_reg, device, entry.entry_id, cover_id)
             if cover_id in entry.subentries:
                 hass.config_entries.async_remove_subentry(entry, cover_id)
         # Phase C: commit.
@@ -627,16 +634,8 @@ def _repair_v2_registry_skew(
 
     dev_reg = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
-        stale_ids = {
-            subentry_id
-            for subentry_id in device.config_entries_subentries.get(
-                entry.entry_id,
-                set(),
-            )
-            if subentry_id is not None
-        }
-        for stale_id in stale_ids:
-            dev_reg.async_clear_config_subentry(entry.entry_id, stale_id)
+        for stale_id in device_subentry_ids(dev_reg, device, entry.entry_id):
+            unlink_device_subentry(dev_reg, device, entry.entry_id, stale_id)
 
 
 def _ensure_remote_device(hass: HomeAssistant, entry: ZemismartConfigEntry) -> None:
@@ -658,9 +657,9 @@ def _ensure_remote_device(hass: HomeAssistant, entry: ZemismartConfigEntry) -> N
     # silently breaking every automation targeting the old device_id while
     # entity_ids return intact. Re-identify the existing row IN PLACE so the
     # device_id itself — the thing automations actually target — survives.
-    existing = registry.async_get_device(identifiers={identifier})
+    existing = get_entry_device(registry, identifier, entry.entry_id)
     if existing is None:
-        legacy = registry.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+        legacy = get_entry_device(registry, (DOMAIN, entry.entry_id), entry.entry_id)
         if legacy is not None:
             registry.async_update_device(
                 legacy.id,

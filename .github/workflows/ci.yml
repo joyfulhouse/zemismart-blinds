@@ -36,3 +36,19 @@ jobs:
         run: uv sync
       - name: Pytest
         run: uv run pytest -q
+
+  test-minimum:
+    name: Tests (oldest supported Home Assistant)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install the hacs.json minimum
+        run: |
+          uv venv "$RUNNER_TEMP/minimum"
+          uv pip install --python "$RUNNER_TEMP/minimum" \
+            "homeassistant==$(jq -r .homeassistant hacs.json)" \
+            paho-mqtt==2.2.0 pytest==9.2.0 pytest-asyncio==1.5.0
+      - name: Pytest
+        run: '"$RUNNER_TEMP/minimum/bin/python" -m pytest -q'

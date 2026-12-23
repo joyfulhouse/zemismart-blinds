@@ -35,18 +35,32 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 @pytest_asyncio.fixture
-async def hass(tmp_path: str) -> AsyncIterator[HomeAssistant]:
-    """Run a minimal real Home Assistant core for entity and lifecycle tests."""
+async def hass(
+    tmp_path: str,
+    caplog: pytest.LogCaptureFixture,
+) -> AsyncIterator[HomeAssistant]:
+    """Run a minimal real Home Assistant core for entity and lifecycle tests.
+
+    A test fails if Home Assistant reports this integration for deprecated usage.
+    """
+    from homeassistant import loader
     from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import frame
+    from homeassistant.helpers import label_registry as lr
 
     instance = HomeAssistant(str(tmp_path))
+    loader.async_setup(instance)
+    frame.async_setup(instance)
+    # Home Assistant reports each usage once per process, which would hide later ones.
+    frame._REPORTED_INTEGRATIONS.clear()
     instance.config_entries = ConfigEntries(instance, {})
     # Since 2026.12 the entity registry waits for this before it finishes loading.
     await instance.config_entries.async_initialize()
     await instance.async_start()
     await ar.async_load(instance, load_empty=True)
+    await lr.async_load(instance, load_empty=True)
     for name in ("Living Room", "Kitchen", "Pantry"):
         ar.async_get(instance).async_create(name)
     dr.async_setup(instance)
@@ -56,6 +70,12 @@ async def hass(tmp_path: str) -> AsyncIterator[HomeAssistant]:
         yield instance
     finally:
         await instance.async_stop(force=True)
+    reports = [
+        record.getMessage()
+        for record in caplog.get_records("call")
+        if "Detected that custom integration" in record.getMessage()
+    ]
+    assert not reports
 
 
 @pytest.fixture(autouse=True)

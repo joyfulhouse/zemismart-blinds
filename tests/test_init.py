@@ -49,6 +49,11 @@ from custom_components.zemismart_blinds.models import (
     RemoteRuntime,
     ZemismartHub,
 )
+from custom_components.zemismart_blinds.registry_compat import (
+    device_subentry_ids,
+    get_entry_device,
+    unlink_device_subentry,
+)
 from custom_components.zemismart_blinds.state_sync import (
     HeardEvent,
     LedgerFrameSpec,
@@ -262,8 +267,10 @@ def register_migration_state(
     disabled_id: str | None = None,
 ) -> tuple[DeviceEntry, dict[str, RegistryEntry]]:
     """Register the shared device and pre-migration entity rows."""
+    from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import label_registry as lr
 
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_or_create(
@@ -274,13 +281,17 @@ def register_migration_state(
     )
     entity_registry = er.async_get(hass)
     entities: dict[str, RegistryEntry] = {}
-    for cover_id in cover_ids:
+    # Before 2026.8 the device is linked to every cover subentry at once. Newer releases
+    # convert that stored row to a device linked to the first one only.
+    single_owner = hasattr(device_registry, "async_get_device_by_identifier")
+    for cover_id in cover_ids[:1] if single_owner else cover_ids:
         device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             config_subentry_id=cover_id,
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,
         )
+    for cover_id in cover_ids:
         entity = entity_registry.async_get_or_create(
             "cover",
             DOMAIN,
@@ -293,9 +304,9 @@ def register_migration_state(
         )
         entities[cover_id] = entity_registry.async_update_entity(
             entity.entity_id,
-            area_id=f"area-{cover_id}",
+            area_id=ar.async_get(hass).async_create(f"Area {cover_id}").id,
             icon=f"mdi:{cover_id}",
-            labels={f"label-{cover_id}"},
+            labels={lr.async_get(hass).async_create(f"Label {cover_id}").label_id},
             name=f"Custom {cover_id}",
         )
     return device, entities
@@ -989,8 +1000,8 @@ async def test_migration_folds_subentries_into_data_preserving_identity(
         assert entity_identity(after) == before_identity[cover_id]
         assert after.config_subentry_id is None
     migrated_device = dr.async_get(hass).async_get(device.id)
-    assert migrated_device is not None
-    assert migrated_device.config_entries_subentries[entry.entry_id] == {None}
+    assert isinstance(migrated_device, dr.DeviceEntry)
+    assert not device_subentry_ids(dr.async_get(hass), migrated_device, entry.entry_id)
     # device_id is the thing automations target, so it must survive the
     # migration AND the durable-key re-identification that setup performs.
     # Asserting only that the device still EXISTS would miss a recreate.
@@ -1030,13 +1041,13 @@ async def test_migration_is_idempotent_on_v2(
     registry_entry = er.async_get(hass).async_get(entities["cover-four"].entity_id)
     assert registry_entry is not None
     migrated_device = dr.async_get(hass).async_get(device.id)
-    assert migrated_device is not None
+    assert isinstance(migrated_device, dr.DeviceEntry)
     before = (
         entry.data,
         entry.subentries,
         entity_identity(registry_entry),
         registry_entry.config_subentry_id,
-        migrated_device.config_entries_subentries,
+        device_subentry_ids(dr.async_get(hass), migrated_device, entry.entry_id),
     )
 
     assert await async_migrate_entry(hass, entry)
@@ -1045,13 +1056,13 @@ async def test_migration_is_idempotent_on_v2(
     registry_entry = er.async_get(hass).async_get(entities["cover-four"].entity_id)
     assert registry_entry is not None
     migrated_device = dr.async_get(hass).async_get(device.id)
-    assert migrated_device is not None
+    assert isinstance(migrated_device, dr.DeviceEntry)
     assert (
         entry.data,
         entry.subentries,
         entity_identity(registry_entry),
         registry_entry.config_subentry_id,
-        migrated_device.config_entries_subentries,
+        device_subentry_ids(dr.async_get(hass), migrated_device, entry.entry_id),
     ) == before
 
     await async_unload_entry(hass, entry)
@@ -1096,6 +1107,7 @@ async def test_migration_resumes_after_partial_cleanup(hass: HomeAssistant) -> N
         entities["cover-five"].entity_id,
         config_subentry_id=None,
     )
+    unlink_device_subentry(dr.async_get(hass), device, entry.entry_id, "cover-five")
     assert hass.config_entries.async_remove_subentry(entry, "cover-five")
     assert list(entry.subentries) == ["cover-six"]
 
@@ -1109,8 +1121,8 @@ async def test_migration_resumes_after_partial_cleanup(hass: HomeAssistant) -> N
         assert after is not None
         assert after.config_subentry_id is None
     migrated_device = dr.async_get(hass).async_get(device.id)
-    assert migrated_device is not None
-    assert migrated_device.config_entries_subentries[entry.entry_id] == {None}
+    assert isinstance(migrated_device, dr.DeviceEntry)
+    assert not device_subentry_ids(dr.async_get(hass), migrated_device, entry.entry_id)
 
 
 @pytest.mark.asyncio
@@ -1366,8 +1378,8 @@ async def test_v2_setup_repair_converges_registry_skew(
     assert entity_identity(repaired_entity) == before_identity
     assert repaired_entity.config_subentry_id is None
     repaired_device = dr.async_get(hass).async_get(device.id)
-    assert repaired_device is not None
-    assert repaired_device.config_entries_subentries[entry.entry_id] == {None}
+    assert isinstance(repaired_device, dr.DeviceEntry)
+    assert not device_subentry_ids(dr.async_get(hass), repaired_device, entry.entry_id)
 
     await async_unload_entry(hass, entry)
 
@@ -1466,7 +1478,7 @@ async def test_remote_entry_data_builds_leaf_entities_and_devices(
         assert entity._config.repeats == 5
         # Covers are entities INSIDE the remote's device, carrying their own
         # unprefixed name (deployed friendly names must stay byte-stable).
-        assert entity.device_info == {"identifiers": {(DOMAIN, REMOTE_DEVICE_KEY)}}
+        assert entity.device_info == dr.DeviceInfo(identifiers={(DOMAIN, REMOTE_DEVICE_KEY)})
         assert entity.has_entity_name is False
         assert entity.name == entity._config.name
         if entity.unique_id == aggregate_cover_id:
@@ -1484,12 +1496,12 @@ async def test_remote_entry_data_builds_leaf_entities_and_devices(
     assert [device.identifiers for device in entry_devices] == [{(DOMAIN, REMOTE_DEVICE_KEY)}]
 
     # Remote device exists with the remote's area; reload keeps a user override.
-    parent = registry.async_get_device(identifiers={(DOMAIN, REMOTE_DEVICE_KEY)})
+    parent = get_entry_device(registry, (DOMAIN, REMOTE_DEVICE_KEY), entry.entry_id)
     assert parent is not None
     assert parent.area_id == "living_room"
     registry.async_update_device(parent.id, area_id="pantry")
     integration_module._ensure_remote_device(hass, entry)
-    parent_after = registry.async_get_device(identifiers={(DOMAIN, REMOTE_DEVICE_KEY)})
+    parent_after = get_entry_device(registry, (DOMAIN, REMOTE_DEVICE_KEY), entry.entry_id)
     assert parent_after is not None
     assert parent_after.area_id == "pantry"
 
@@ -1655,13 +1667,13 @@ async def test_cleared_device_area_survives_reload(
     await async_setup_entry(hass, entry)
 
     registry = dr.async_get(hass)
-    parent = registry.async_get_device(identifiers={(DOMAIN, REMOTE_DEVICE_KEY)})
+    parent = get_entry_device(registry, (DOMAIN, REMOTE_DEVICE_KEY), entry.entry_id)
     assert parent is not None
     assert parent.area_id == "living_room"
     registry.async_update_device(parent.id, area_id=None)
 
     integration_module._ensure_remote_device(hass, entry)
-    parent_after = registry.async_get_device(identifiers={(DOMAIN, REMOTE_DEVICE_KEY)})
+    parent_after = get_entry_device(registry, (DOMAIN, REMOTE_DEVICE_KEY), entry.entry_id)
     assert parent_after is not None
     assert parent_after.area_id is None
 
@@ -1730,12 +1742,12 @@ async def test_remote_device_rekeys_in_place_preserving_device_id(
     assert await async_setup_entry(hass, entry)
 
     # Same registry row, re-identified — not a replacement.
-    rekeyed = registry.async_get_device(identifiers={(DOMAIN, remote_key)})
+    rekeyed = get_entry_device(registry, (DOMAIN, remote_key), entry.entry_id)
     assert rekeyed is not None
     assert rekeyed.id == legacy_device_id
     assert rekeyed.identifiers == {(DOMAIN, remote_key)}
     # The stale identifier is gone, so nothing resolves it twice.
-    assert registry.async_get_device(identifiers={(DOMAIN, entry.entry_id)}) is None
+    assert get_entry_device(registry, (DOMAIN, entry.entry_id), entry.entry_id) is None
     # A user's area override survives the re-key.
     assert rekeyed.area_id == "pantry"
     # Exactly one device for the entry: the re-key did not leave a duplicate,
@@ -1747,7 +1759,7 @@ async def test_remote_device_rekeys_in_place_preserving_device_id(
     assert added
     for entities, _kwargs in added:
         for entity in entities:
-            assert entity.device_info == {"identifiers": {(DOMAIN, remote_key)}}
+            assert entity.device_info == dr.DeviceInfo(identifiers={(DOMAIN, remote_key)})
 
     await async_unload_entry(hass, entry)
 
@@ -1789,7 +1801,7 @@ async def test_remote_device_survives_entry_delete_and_readd(
     registry = dr.async_get(hass)
     remote_key = first.unique_id
     assert remote_key is not None
-    original = registry.async_get_device(identifiers={(DOMAIN, remote_key)})
+    original = get_entry_device(registry, (DOMAIN, remote_key), first.entry_id)
     assert original is not None
     original_device_id = original.id
     registry.async_update_device(original.id, area_id="pantry")
@@ -1798,8 +1810,9 @@ async def test_remote_device_survives_entry_delete_and_readd(
     # the config entry would. Without this the second entry would simply adopt
     # a still-ACTIVE row, which is a different code path and would pass even if
     # restoration-by-identifier did not work at all.
-    registry.async_remove_device(original.id)
-    assert registry.async_get_device(identifiers={(DOMAIN, remote_key)}) is None
+    registry.async_clear_config_entry(first.entry_id)
+    del hass.config_entries._entries[first.entry_id]
+    assert get_entry_device(registry, (DOMAIN, remote_key), first.entry_id) is None
 
     # Same physical remote, re-added: a different entry_id entirely.
     second = _rekey_entry("entry-after-readd")
@@ -1807,7 +1820,7 @@ async def test_remote_device_survives_entry_delete_and_readd(
     monkeypatch.setattr(hass.config_entries, "async_forward_entry_setups", make_forward(second))
     assert await async_setup_entry(hass, second)
 
-    readded = registry.async_get_device(identifiers={(DOMAIN, remote_key)})
+    readded = get_entry_device(registry, (DOMAIN, remote_key), second.entry_id)
     assert readded is not None
     # The point of the durable key: HA restores the deleted row by identifier,
     # so the device_id every automation targets survives a delete-and-re-add.
@@ -1862,19 +1875,20 @@ async def test_cleared_area_survives_entry_delete_and_readd(
     registry = dr.async_get(hass)
     remote_key = first.unique_id
     assert remote_key is not None
-    original = registry.async_get_device(identifiers={(DOMAIN, remote_key)})
+    original = get_entry_device(registry, (DOMAIN, remote_key), first.entry_id)
     assert original is not None
     assert original.area_id == "living_room"
     registry.async_update_device(original.id, area_id=None)
     await async_unload_entry(hass, first)
-    registry.async_remove_device(original.id)
+    registry.async_clear_config_entry(first.entry_id)
+    del hass.config_entries._entries[first.entry_id]
 
     second = _rekey_entry("entry-after-cleared-readd")
     add_to_manager(hass, second)
     monkeypatch.setattr(hass.config_entries, "async_forward_entry_setups", make_forward(second))
     assert await async_setup_entry(hass, second)
 
-    readded = registry.async_get_device(identifiers={(DOMAIN, remote_key)})
+    readded = get_entry_device(registry, (DOMAIN, remote_key), second.entry_id)
     assert readded is not None
     assert readded.id == original.id
     assert readded.area_id is None

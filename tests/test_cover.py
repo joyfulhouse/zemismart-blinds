@@ -7143,7 +7143,11 @@ async def test_motion_internals_are_excluded_from_the_recorder(hass: HomeAssista
         state = hass.states.get("cover.living_room_left")
         assert state is not None
         assert state.state_info is not None
-        unrecorded = state.state_info["unrecorded_attributes"]
+        # Newer Home Assistant releases add the cover component's own exclusions.
+        unrecorded = (
+            state.state_info["unrecorded_attributes"]
+            - entity._entity_component_unrecorded_attributes
+        )
 
         assert unrecorded == {
             "last_command_id",

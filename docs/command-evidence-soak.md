@@ -18,7 +18,9 @@ repeats, or changes a cover's position or `position_confidence`.
 
 Download diagnostics for any Zemismart Blinds entry: *Settings → Devices & services → Zemismart
 Blinds → ⋮ → Download diagnostics*. The `command_evidence` section covers every command the hub
-published since Home Assistant started or since the last reset:
+published since Home Assistant started or since the last reset. Reloading or reconfiguring the
+only loaded Zemismart Blinds entry also starts a new window, for example when you change its
+repeats. Download first if you want to keep the results:
 
 | Field | Meaning |
 | --- | --- |
@@ -67,20 +69,25 @@ in memory only. A Home Assistant restart starts a new window.
 
 The counts that matter most for #19:
 
-- `handoff_without_peer_observation`: the bridge reported a handoff and no other bridge heard a
-  matching frame.
+- `handoff_without_peer_observation`: the bridge reported a handoff and Home Assistant matched no
+  other bridge's frame to it. This includes commands with no eligible peer (`unavailable`). It
+  also includes commands Home Assistant gave up on before `started`: their frames can no longer be
+  matched, even if a peer heard them. Subtract `handoff_from_summary_only` when you need peer
+  misses only.
 - `handoff_without_any_corroboration`: a handoff with neither a peer observation nor a complete
   summary.
 - `no_handoff_reported`: published, but the lifecycle ended as `rejected`, `ack_timeout`,
   `start_timeout`, `displaced`, `cancelled` or `error` before `started`, and no summary showed a
-  handoff either.
+  handoff either. If the `accepted` status is lost, the command ends as `ack_timeout` and counts
+  here even when `started` did arrive, unless a summary corrects it.
 - `handoff_from_summary_only`: no `started` was reported, whether the command is still awaiting
   a status or Home Assistant gave up on it, but the bridge's summary reports handoffs. Both
   handoff counts above include these commands.
 - `tx_summary.missing`: commands whose `tx_summary_status` is `missing`. A capable bridge
   reported a handoff, or accepted or displaced the command, and its summary never arrived
   within the settle time. Evicted commands are counted but not listed; see the eviction note
-  under the two-board soak.
+  under the two-board soak. If more than 128 commands are waiting for summaries at once, the
+  oldest ones stop accepting theirs and also count as `missing`.
 
 None of these counts means a motor failed. A peer can miss a frame the motor decoded, and a peer
 can hear a frame the motor ignored. Only your physical observation, or an independent position
