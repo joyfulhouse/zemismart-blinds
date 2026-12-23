@@ -43,6 +43,8 @@ async def hass(tmp_path: str) -> AsyncIterator[HomeAssistant]:
 
     instance = HomeAssistant(str(tmp_path))
     instance.config_entries = ConfigEntries(instance, {})
+    # Since 2026.12 the entity registry waits for this before it finishes loading.
+    await instance.config_entries.async_initialize()
     await instance.async_start()
     await ar.async_load(instance, load_empty=True)
     for name in ("Living Room", "Kitchen", "Pantry"):

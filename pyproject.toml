@@ -47,6 +47,7 @@ ignore = [
 python_version = "3.14"
 strict = true
 explicit_package_bases = true
+mypy_path = "typings"
 files = ["custom_components/zemismart_blinds", "tests"]
 
 [[tool.mypy.overrides]]
