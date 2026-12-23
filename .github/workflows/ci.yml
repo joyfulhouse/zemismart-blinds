@@ -9,6 +9,7 @@ jobs:
   lint:
     name: Lint and type check
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -24,6 +25,8 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    # A healthy run takes about a minute. A deadlocked test once held a runner for six hours.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Verify the release ZIP
