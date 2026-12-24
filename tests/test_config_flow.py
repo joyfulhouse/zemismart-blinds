@@ -2174,6 +2174,15 @@ def _held_capture(frame: str, prefix: int, remote_id: int) -> Any:
     )
 
 
+def _elapsed_press_time(hass: HomeAssistant) -> float:
+    """Return a press time whose settle window is already over.
+
+    The settle sleeps on the event loop clock, which starts near zero when the machine
+    boots. A literal stamp made it sleep for minutes on a freshly booted CI runner.
+    """
+    return hass.loop.time() - 10.0
+
+
 def _settle_flow(hass: HomeAssistant) -> Any:
     """A bare flow object for driving the settle decision directly."""
     flow = config_flow_module.ZemismartBlindsConfigFlow()
@@ -2211,12 +2220,13 @@ async def test_the_settle_judges_the_window_handed_to_it_not_the_newest(
     monkeypatch.setattr(config_flow_module, "_LEARN_SETTLE_SECONDS", 0.01)
     flow = _settle_flow(hass)
     attempt = _sniff_attempt(hass)
+    heard_at = _elapsed_press_time(hass)
     held, held_signature = _winner_pair(UNTABLED_UP_B1, UNTABLED_PREFIX)
     recognised, recognised_signature = _winner_pair(FOREIGN_UNTABLED_UP_B1, FOREIGN_UNTABLED_PREFIX)
 
-    held_window = _stamp_winner(attempt, held_signature, 100.0, held=True)
-    config_flow_module._record_press(attempt, _press("rival"), 100.005)
-    resolved_window = _stamp_winner(attempt, recognised_signature, 100.5)
+    held_window = _stamp_winner(attempt, held_signature, heard_at, held=True)
+    config_flow_module._record_press(attempt, _press("rival"), heard_at + 0.005)
+    resolved_window = _stamp_winner(attempt, recognised_signature, heard_at + 0.5)
 
     assert held_window.rivals, "the held capture had a rival beside it"
     assert resolved_window.rivals == set(), "the recognised winner that replaced it did not"
@@ -2245,9 +2255,10 @@ async def test_a_capture_with_no_window_is_refused_rather_than_adopted(
     monkeypatch.setattr(config_flow_module, "_LEARN_SETTLE_SECONDS", 0.01)
     flow = _settle_flow(hass)
     attempt = _sniff_attempt(hass)
+    heard_at = _elapsed_press_time(hass)
     winner, signature = _winner_pair(UNTABLED_UP_B1, UNTABLED_PREFIX)
-    config_flow_module._record_press(attempt, signature, 100.0)
-    attempt.resolved_at = 100.0
+    config_flow_module._record_press(attempt, signature, heard_at)
+    attempt.resolved_at = heard_at
 
     assert await flow._async_settle_first_capture(attempt, winner, None) == "unchecked", (
         "refused as UNCHECKED, not as ambiguous: there are no rivals to name"
@@ -2398,11 +2409,12 @@ async def test_more_rivals_than_can_be_named_still_refuse(
     monkeypatch.setattr(config_flow_module, "_LEARN_SETTLE_SECONDS", 0.01)
     flow = _settle_flow(hass)
     attempt = _sniff_attempt(hass)
+    heard_at = _elapsed_press_time(hass)
     winner, signature = _winner_pair(UNTABLED_UP_B1, UNTABLED_PREFIX)
     cap = config_flow_module._LEARN_CANDIDATE_CAP
-    window = _stamp_winner(attempt, signature, 100.0)
+    window = _stamp_winner(attempt, signature, heard_at)
     for index in range(cap + 3):
-        config_flow_module._record_press(attempt, _press(f"rival-{index:02x}"), 100.001)
+        config_flow_module._record_press(attempt, _press(f"rival-{index:02x}"), heard_at + 0.001)
 
     assert await flow._async_settle_first_capture(attempt, winner, window) == "ambiguous"
     assert len(flow._learn_candidates) == cap + 1, (
@@ -2424,10 +2436,11 @@ async def test_a_press_that_aged_out_is_never_a_rival(
     monkeypatch.setattr(config_flow_module, "_LEARN_SETTLE_SECONDS", 0.01)
     flow = _settle_flow(hass)
     attempt = _sniff_attempt(hass)
+    heard_at = _elapsed_press_time(hass)
     winner, signature = _winner_pair(UNTABLED_UP_B1, UNTABLED_PREFIX)
-    config_flow_module._record_press(attempt, _press("early"), 95.0)
+    config_flow_module._record_press(attempt, _press("early"), heard_at - 5.0)
 
-    window = _stamp_winner(attempt, signature, 100.0)
+    window = _stamp_winner(attempt, signature, heard_at)
 
     assert await flow._async_settle_first_capture(attempt, winner, window) is None
     assert flow._learn_candidates == (), "an adopted capture names nobody"
