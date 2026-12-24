@@ -7134,6 +7134,9 @@ def test_certainty_attributes_have_plain_words_for_every_value() -> None:
         for name, attribute in labels["blind"]["state_attributes"].items()
     }
 
+    for attribute in labels["blind"]["state_attributes"].values():
+        assert all([attribute["name"], *attribute["state"].values()])
+
     evidence = [cover_module._command_evidence(handoff) for handoff in (None, ("b", "c", 1))]
     assert shown == {
         "position_confidence": {

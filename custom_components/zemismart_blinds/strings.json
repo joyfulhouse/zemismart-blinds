@@ -371,9 +371,9 @@
       "blind": {
         "state_attributes": {
           "last_command_tx": {
-            "name": "Last command",
+            "name": "Last command handed to a bridge radio",
             "state": {
-              "handoff_only": "Handed to the bridge's radio, motor receipt unknown",
+              "handoff_only": "Motor receipt unknown",
               "unknown": "Unknown"
             }
           },
@@ -389,7 +389,7 @@
           "position_feedback": {
             "name": "Motor feedback",
             "state": {
-              "none": "None, position is estimated"
+              "none": "None, the motor never reports back"
             }
           }
         }
