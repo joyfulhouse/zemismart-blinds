@@ -174,6 +174,38 @@ Two deliberate boundaries: a travel that completed while Home Assistant was **do
 `anchored` — no listener ran, so a press in that gap was invisible — and `anchored` does not
 survive a restart for the same reason.
 
+Home Assistant shows these attributes in plain words, for example "Travel timer finished, not
+confirmed by the motor" for `anchored`. Automations and templates still use the values in the
+table. To see it on a dashboard, add the attribute to a tile card:
+
+```yaml
+type: tile
+entity: cover.living_room_left
+state_content:
+  - state
+  - position_confidence
+```
+
+To find out that a blind stayed open although Home Assistant shows `closed`, you need a separate
+sensor. This example assumes a contact sensor that is `on` while the blind is not fully closed.
+It only notifies you and never sends another command:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: cover.living_room_left
+    to: closed
+    for: "00:00:30"
+conditions:
+  - condition: state
+    entity_id: binary_sensor.living_room_left_contact
+    state: "on"
+actions:
+  - action: persistent_notification.create
+    data:
+      message: The living room blind shows closed, but its sensor says it is still open.
+```
+
 A group reports `unknown` whenever any of its members has no position, and whenever a cover it is
 configured to contain has no working entity right now (a cover missing its travel times is skipped
 at startup) — in both cases the group has no position at all, and one rule holds throughout: no

@@ -335,6 +335,8 @@ class _ZemismartCoverEntity(CoverEntity):
     _attr_assumed_state = True
     _attr_device_class = CoverDeviceClass.SHADE
     _attr_should_poll = False
+    # Lets the frontend say in plain words that no motor confirmed the position (#19).
+    _attr_translation_key = "blind"
     _attr_supported_features = (
         CoverEntityFeature.OPEN
         | CoverEntityFeature.CLOSE

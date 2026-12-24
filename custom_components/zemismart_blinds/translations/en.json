@@ -366,6 +366,36 @@
       }
     }
   },
+  "entity": {
+    "cover": {
+      "blind": {
+        "state_attributes": {
+          "last_command_tx": {
+            "name": "Last command",
+            "state": {
+              "handoff_only": "Handed to the bridge's radio, motor receipt unknown",
+              "unknown": "Unknown"
+            }
+          },
+          "position_confidence": {
+            "name": "Position confidence",
+            "state": {
+              "anchored": "Travel timer finished, not confirmed by the motor",
+              "assumed": "Estimated from travel time",
+              "suspect": "Doubtful estimate",
+              "unknown": "No position"
+            }
+          },
+          "position_feedback": {
+            "name": "Motor feedback",
+            "state": {
+              "none": "None, position is estimated"
+            }
+          }
+        }
+      }
+    }
+  },
   "exceptions": {
     "no_runtime_loaded": {
       "message": "No Zemismart Blinds entry is loaded, so no bridge registry exists."
