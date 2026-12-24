@@ -9,6 +9,7 @@ import sys
 import traceback
 from contextlib import suppress
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -7120,6 +7121,33 @@ async def test_coordinator_only_subscribes_to_its_own_leaf_entities(
         assert seen == []
     finally:
         coordinator.detach()
+
+
+def test_certainty_attributes_have_plain_words_for_every_value() -> None:
+    """The frontend finds a label for each value either kind of cover can report (#19)."""
+    package = Path(cover_module.__file__).parent
+    labels = json.loads((package / "strings.json").read_text())["entity"]["cover"]
+    for kind in (ZemismartCover, cover_module.ZemismartAggregateCover):
+        assert kind.__new__(kind).translation_key == "blind"
+    shown = {
+        name: set(attribute["state"])
+        for name, attribute in labels["blind"]["state_attributes"].items()
+    }
+
+    for attribute in labels["blind"]["state_attributes"].values():
+        assert all([attribute["name"], *attribute["state"].values()])
+
+    evidence = [cover_module._command_evidence(handoff) for handoff in (None, ("b", "c", 1))]
+    assert shown == {
+        "position_confidence": {
+            cover_module.CONFIDENCE_ANCHORED,
+            cover_module.CONFIDENCE_ASSUMED,
+            cover_module.CONFIDENCE_SUSPECT,
+            cover_module.CONFIDENCE_UNKNOWN,
+        },
+        "position_feedback": {item["position_feedback"] for item in evidence},
+        "last_command_tx": {item["last_command_tx"] for item in evidence},
+    }
 
 
 @pytest.mark.asyncio

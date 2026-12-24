@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Home Assistant now shows `position_confidence`, `position_feedback` and `last_command_tx` in
+  plain words, for example "Travel timer finished, not confirmed by the motor". The values that
+  automations and templates read are unchanged (#19).
+
 ## [0.10.2] - 2026-12-23
 
 This stable release includes everything in 0.10.2-beta.1 below, plus the following.
