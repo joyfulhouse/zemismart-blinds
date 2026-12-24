@@ -52,7 +52,6 @@ from custom_components.zemismart_blinds.models import (
 from custom_components.zemismart_blinds.registry_compat import (
     device_subentry_ids,
     get_entry_device,
-    unlink_device_subentry,
 )
 from custom_components.zemismart_blinds.state_sync import (
     HeardEvent,
@@ -1107,7 +1106,11 @@ async def test_migration_resumes_after_partial_cleanup(hass: HomeAssistant) -> N
         entities["cover-five"].entity_id,
         config_subentry_id=None,
     )
-    unlink_device_subentry(dr.async_get(hass), device, entry.entry_id, "cover-five")
+    # The device is still linked to the cover that has not been migrated yet. Releases
+    # before 2026.8 already link it to both.
+    registry = dr.async_get(hass)
+    if hasattr(registry, "async_get_device_by_identifier"):
+        registry.async_update_device(device.id, new_config_subentry_id="cover-six")
     assert hass.config_entries.async_remove_subentry(entry, "cover-five")
     assert list(entry.subentries) == ["cover-six"]
 

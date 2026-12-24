@@ -19,8 +19,9 @@ This stable release includes everything in 0.10.2-beta.1 below, plus the followi
   them in 2027.8 and 2027.10.
 - Upgrading directly from the old layout that stored covers as subentries keeps the remote's
   device on Home Assistant 2026.8 and newer. Those releases delete a device together with its
-  subentry, which would have broken automations that target the device. Entries already
-  migrated by an earlier version are not affected.
+  subentry, which would have broken automations that target the device. The same applies to
+  a migrated entry whose device is still linked to a removed subentry. A device that was
+  already deleted is not brought back.
 
 ### Changed
 

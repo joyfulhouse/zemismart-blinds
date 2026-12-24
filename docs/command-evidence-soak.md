@@ -72,8 +72,9 @@ The counts that matter most for #19:
 - `handoff_without_peer_observation`: the bridge reported a handoff and Home Assistant matched no
   other bridge's frame to it. This includes commands with no eligible peer (`unavailable`). It
   also includes commands Home Assistant gave up on before `started`: their frames can no longer be
-  matched, even if a peer heard them. Subtract `handoff_from_summary_only` when you need peer
-  misses only.
+  matched, even if a peer heard them. For peer misses only, count the entries in `commands` with
+  `lifecycle: handoff` and `peer_observation.status: not_observed`. That list holds the newest
+  256 commands.
 - `handoff_without_any_corroboration`: a handoff with neither a peer observation nor a complete
   summary.
 - `no_handoff_reported`: published, but the lifecycle ended as `rejected`, `ack_timeout`,
@@ -86,8 +87,8 @@ The counts that matter most for #19:
 - `tx_summary.missing`: commands whose `tx_summary_status` is `missing`. A capable bridge
   reported a handoff, or accepted or displaced the command, and its summary never arrived
   within the settle time. Evicted commands are counted but not listed; see the eviction note
-  under the two-board soak. If more than 128 commands are waiting for summaries at once, the
-  oldest ones stop accepting theirs and also count as `missing`.
+  under the two-board soak. Once 128 newer commands have been published, an older one
+  stops accepting its summary and also counts as `missing`.
 
 None of these counts means a motor failed. A peer can miss a frame the motor decoded, and a peer
 can hear a frame the motor ignored. Only your physical observation, or an independent position
