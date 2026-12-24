@@ -8,10 +8,10 @@ license = "MIT"
 
 [dependency-groups]
 dev = [
-    "homeassistant==2026.7.2",
+    "homeassistant==2026.12.2",
     "mypy>=1.18.2",
     "paho-mqtt==2.2.0",
-    "pytest>=8.4.2",
+    "pytest>=9.0.0",
     "pytest-asyncio>=1.2.0",
     "ruff>=0.14.0",
 ]
@@ -20,6 +20,9 @@ dev = [
 addopts = "-ra --strict-config --strict-markers"
 pythonpath = ["."]
 testpaths = ["tests"]
+# Name the stalled test and dump every stack, then fail the run instead of hanging.
+faulthandler_timeout = 60
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 target-version = "py314"
@@ -44,6 +47,7 @@ ignore = [
 python_version = "3.14"
 strict = true
 explicit_package_bases = true
+mypy_path = "typings"
 files = ["custom_components/zemismart_blinds", "tests"]
 
 [[tool.mypy.overrides]]

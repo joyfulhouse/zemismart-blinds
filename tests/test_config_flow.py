@@ -58,6 +58,7 @@ from custom_components.zemismart_blinds.models import (
     RemoteConfig,
     RemoteIdentity,
 )
+from custom_components.zemismart_blinds.registry_compat import get_entry_device
 from custom_components.zemismart_blinds.travel_capture import (
     _HEARD_CAP,
     TravelRun,
@@ -3833,6 +3834,7 @@ async def test_reconfigure_relearn_applies_new_identity_and_collides(
     # identity, and the remote device is keyed by that identity. The device_id
     # is what automations target, so it must survive -- along with any area the
     # user set on the device page.
+    from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
 
     registry = dr.async_get(hass)
@@ -3844,7 +3846,8 @@ async def test_reconfigure_relearn_applies_new_identity_and_collides(
         identifiers={(DOMAIN, original_key)},
         name="Kitchen remote",
     )
-    registry.async_update_device(device_before.id, area_id="user_override")
+    override = ar.async_get(hass).async_create("User override").id
+    registry.async_update_device(device_before.id, area_id=override)
     fake = FakeMqtt()
     install_mqtt(monkeypatch, fake)
     result = await hass.config_entries.flow.async_init(
@@ -3910,12 +3913,12 @@ async def test_reconfigure_relearn_applies_new_identity_and_collides(
     assert stored_cover_rows(entry) == original_covers
     assert not entry.subentries
     # Re-identified in place: same registry row, same device_id, same area.
-    device_after = registry.async_get_device(identifiers={(DOMAIN, updated.key)})
+    device_after = get_entry_device(registry, (DOMAIN, updated.key), entry.entry_id)
     assert device_after is not None
     assert device_after.id == device_before.id
-    assert device_after.area_id == "user_override"
+    assert device_after.area_id == override
     # The retired identity no longer resolves, so nothing is left to prune.
-    assert registry.async_get_device(identifiers={(DOMAIN, original_key)}) is None
+    assert get_entry_device(registry, (DOMAIN, original_key), entry.entry_id) is None
 
 
 @pytest.mark.asyncio

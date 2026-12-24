@@ -177,6 +177,7 @@ from .models import (
 from .models import (
     parse_channels as parse_channels,
 )
+from .registry_compat import get_entry_device
 from .travel_capture import (
     DIRECTIONS,
     HeardPress,
@@ -305,7 +306,12 @@ def _release_capture_claim(owner_key: tuple[int, str], session_id: str) -> None:
         del _CAPTURE_OWNERS[owner_key]
 
 
-def _rekey_remote_device(hass: HomeAssistant, old_key: str, new_key: str) -> None:
+def _rekey_remote_device(
+    hass: HomeAssistant,
+    entry_id: str,
+    old_key: str,
+    new_key: str,
+) -> None:
     """Move the remote's device onto a new remote identity, in place.
 
     Re-identifying preserves the device_id, its area override, and every entity
@@ -317,10 +323,10 @@ def _rekey_remote_device(hass: HomeAssistant, old_key: str, new_key: str) -> Non
     if old_key == new_key:
         return
     registry = dr.async_get(hass)
-    device = registry.async_get_device(identifiers={(DOMAIN, old_key)})
+    device = get_entry_device(registry, (DOMAIN, old_key), entry_id)
     if device is None:
         return
-    if registry.async_get_device(identifiers={(DOMAIN, new_key)}) is not None:
+    if get_entry_device(registry, (DOMAIN, new_key), entry_id) is not None:
         # Something already owns the new identity; async_update_device would
         # raise a collision and abort the flow. Leave both rows alone and let
         # _ensure_remote_device converge on the survivor at reload.
@@ -1368,7 +1374,7 @@ class ZemismartBlindsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # one is pruned once its covers re-home -- churning the device_id
         # every automation targets and silently dropping the user's area
         # override with it.
-        _rekey_remote_device(self.hass, current.key, updated.key)
+        _rekey_remote_device(self.hass, entry.entry_id, current.key, updated.key)
         self.hass.config_entries.async_update_entry(
             entry,
             title=updated.name,

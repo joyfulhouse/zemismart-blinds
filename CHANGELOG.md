@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-23
+
+This stable release includes everything in 0.10.2-beta.1 below, plus the following.
+
+### Fixed
+
+- Setting up a remote on recent Home Assistant releases no longer logs deprecation warnings
+  about `device_registry.async_get_device` (2026.9 and newer) and
+  `DeviceEntry.config_entries_subentries` (2026.10 and newer). Home Assistant plans to remove
+  them in 2027.8 and 2027.10.
+- Upgrading directly from the old layout that stored covers as subentries keeps the remote's
+  device on Home Assistant 2026.8 and newer. Those releases delete a device together with its
+  subentry, which would have broken automations that target the device. The same applies to
+  a migrated entry whose device is still linked to a removed subentry. A device that was
+  already deleted is not brought back.
+
+### Changed
+
+- The test suite now runs on Home Assistant 2026.12.2 and on 2026.5.0, the oldest supported
+  release.
+
 ## [0.10.2-beta.1] - 2026-12-18
 
 ### Added
